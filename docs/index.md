@@ -13,19 +13,22 @@ Before installing, make sure you have these prerequisites:
 
 [Hardware Setup Guide](ebusd.md){ .md-button }
 
-=== "HACS"
+=== "Marketplace"
 
-    1. Go to **HACS :material-arrow-right: Integrations :material-arrow-right: Custom repositories**
-       ([HACS custom repositories docs](https://hacs.xyz/docs/faq/custom_repositories/))
-    2. Add the repository URL: `https://github.com/signalkraft/ebusd-vaillant-component`
-       with category **Integration**
-    3. Click **Install** on the ebusd Vaillant integration
-    4. Restart Home Assistant
-    5. Add the integration through
+    [![Open in the Home Assistant Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=signalkraft&repository=ebusd-vaillant-component&category=integration)
+
+    1. Go to **Settings :material-arrow-right: Marketplace** and search for `ebusd Vaillant`, or use the button above
+    2. Click **Install**, restart Home Assistant if prompted
+    3. Add the integration through
        **Settings :material-arrow-right: Devices & services :material-arrow-right: Add integration
        :material-arrow-right: ebusd Vaillant**
        ([or click here](https://my.home-assistant.io/redirect/config_flow_start/?domain=ebusd_vaillant))
-    6. Configure the MQTT topic prefix (default: `ebusd`) and display name
+    4. Configure the MQTT topic prefix (default: `ebusd`) and display name
+
+    !!! note "Home Assistant before 2026.11"
+
+        Older versions don't have the Marketplace. Search for `ebusd Vaillant` in **HACS** instead,
+        the button above opens it there as well.
 
 === "Manual"
 
@@ -51,7 +54,7 @@ Before installing, make sure you have these prerequisites:
 |-------------------|----------------------------------------------------------------------------------|---------------------------------------------------------------------------|---------------------------------------------------------------------------|
 | **Scope**         | Maps eBUS MQTT values to climate controls, partially replicates myVAILLANT app   | Direct mapping from eBUS data to HA entities                              | Matches myVAILLANT app structure & data availability                      |
 | **Communication** | Local MQTT<br />Offline capable                                                  | Local MQTT<br />Offline capable                                           | Cloud API<br />No offline access                                          |
-| **Requirememts**  | eBUS adapter, ebusd, MQTT broker, HACS                                           | eBUS adapter, ebusd, MQTT broker                                          | sensoNET / myVAILLANT gateway, myVAILLANT account, HACS                   |
+| **Requirements**  | eBUS adapter, ebusd, MQTT broker                                                 | eBUS adapter, ebusd, MQTT broker                                          | sensoNET / myVAILLANT gateway, myVAILLANT account                         |
 | **Brands**        | Only tested on Vaillant                                                          | Any eBUS brand                                                            | Vaillant and some sub-brands                                              |
 | **Limitations**   | Shows far less entities than ebusd over MQTT, but users can use both in parallel | Needs custom climate / hot water configuration to get functional controls | Relies on a somewhat temperamental cloud API, exposes less technical data |
 

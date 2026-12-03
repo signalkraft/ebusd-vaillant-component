@@ -23,19 +23,18 @@ controlled over [ebusd](https://github.com/john30/ebusd) via MQTT.
 - An [ebusd](https://github.com/john30/ebusd) instance publishing Vaillant messages to MQTT, see [ebus setup](https://signalkraft.com/ebusd-vaillant-component/ebusd/)
 - Home Assistant with the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) configured
 
-## Installation (HACS)
+## Installation (Marketplace)
 
-1. Go to **HACS → Custom repositories**
-   ([HACS custom repositories docs](https://hacs.xyz/docs/faq/custom_repositories/))
-2. Add the repository URL: `https://github.com/signalkraft/ebusd-vaillant-component`
-   with category **Integration** and save
-3. Search for the `ebusd Vaillant` integration in HACS and **download** it
-4. Restart Home Assistant
-5. Add the integration through
+[![Open in the Home Assistant Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=signalkraft&repository=ebusd-vaillant-component&category=integration)
+
+1. Go to **Settings → Marketplace** (Home Assistant 2026.11+) or **HACS** (older versions)
+   and search for `ebusd Vaillant`, or use the button above
+2. Click **Install**, restart Home Assistant if prompted
+3. Add the integration through
    **Settings → Devices & services → Add integration
    → ebusd Vaillant**
    ([or click here](https://my.home-assistant.io/redirect/config_flow_start/?domain=ebusd_vaillant))
-6. Configure the MQTT topic prefix (default: `ebusd`) and display name
+4. Configure the MQTT topic prefix (default: `ebusd`) and display name
 
 ## Installation (manual)
 
