@@ -46,4 +46,4 @@ def test_manifest_and_pyproject_versions_match():
     manifest = json.loads((ROOT / "custom_components/ebusd_vaillant/manifest.json").read_text())
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert manifest["version"] == pyproject["project"]["version"]
-    assert manifest["version"] == "1.1.1"
+    assert manifest["version"] == "1.1.2"

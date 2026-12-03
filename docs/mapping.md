@@ -53,6 +53,11 @@ At startup the integration primes a list of common circuit names, including
 `vr_70`, `vr_71`, `vwz` and `vwzio`. Additional circuit names are primed
 automatically as soon as ebusd publishes any message for them.
 
+ebusd only publishes a message after something requested it, so after ebusd
+restarts it knows no values. For each circuit ebusd publishes messages for, the
+integration therefore reads every message name listed on this page once. Messages
+of discovered entities then get a poll priority, so ebusd keeps them current.
+
 ## Preset modes
 
 The component exposes two preset modes on climate entities:

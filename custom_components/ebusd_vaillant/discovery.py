@@ -565,6 +565,25 @@ _ROLE_PATTERNS: dict[str, list[str]] = {
 }
 
 
+def discovery_candidate_topics(max_zones: int) -> list[str]:
+    """Return every message name discovery can use, for zones 1..max_zones.
+
+    Entities are only discovered once ebusd has published their message, and
+    ebusd only publishes a message after something requested it.  Requesting
+    all candidates once lets discovery find every entity after ebusd restarts.
+    """
+    names: dict[str, None] = {}
+    for sensor in _SENSOR_CONFIGS:
+        names.update(dict.fromkeys(sensor.topic_keys))
+    for patterns in _ROLE_PATTERNS.values():
+        for pattern in patterns:
+            if "{n}" in pattern:
+                names.update(dict.fromkeys(pattern.format(n=n) for n in range(1, max_zones + 1)))
+            else:
+                names[pattern] = None
+    return list(names)
+
+
 def _resolve_key(msgs: dict[str, Any], role: str, **fmt_kwargs: Any) -> str | None:
     """Resolve a message role to an actual key present in msgs.
 

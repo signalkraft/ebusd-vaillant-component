@@ -43,6 +43,7 @@ from .discovery import (
     _analyze,
     _get,
     discover_manufacturer,
+    discovery_candidate_topics,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -99,6 +100,7 @@ class EbusdCoordinator:
         self._bg_tasks: list[Task] = []
         self._stopping: bool = False
         self._primed_devices: set[str] = set()
+        self._candidates_read_devices: set[str] = set()
 
     async def async_start(self) -> None:
         self._unsub = await mqtt.async_subscribe(
@@ -144,6 +146,21 @@ class EbusdCoordinator:
             if self._stopping:
                 return
             await mqtt.async_publish(self._hass, topic + "/get", "?1")
+
+    async def _read_candidates(self, device: str) -> None:
+        """Ask ebusd once for every message discovery can use on *device*.
+
+        A plain read (empty payload), not a poll priority: unknown messages are
+        ignored by ebusd, and the messages of discovered entities get their poll
+        priority from _prime_values() afterwards.
+        """
+        max_zones = self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES)
+        topics = discovery_candidate_topics(max_zones)
+        _LOGGER.debug("Reading %d discovery candidates for %s", len(topics), device)
+        for name in topics:
+            if self._stopping:
+                return
+            await mqtt.async_publish(self._hass, f"{self._prefix}/{device}/{name}/get", "")
 
     async def _discovery_prime(self) -> None:
         """Publish ?1 to minimal discovery topics for common device names.
@@ -292,6 +309,17 @@ class EbusdCoordinator:
         if device not in self._primed_devices and device.lower() not in META_DEVICE_NAMES:
             self._primed_devices.add(device)
             self._schedule_task(self._prime_device(device), f"ebusd prime {device}")
+
+        # A device ebusd knows about: read every discovery candidate once, so
+        # entities whose messages nothing else requests are found after ebusd restarts.
+        if (
+            device not in self._candidates_read_devices
+            and device.lower() not in META_DEVICE_NAMES
+            and not device.lower().startswith("scan.")
+            and self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES)
+        ):
+            self._candidates_read_devices.add(device)
+            self._schedule_task(self._read_candidates(device), f"ebusd read candidates {device}")
 
         try:
             payload = json.loads(msg.payload)
