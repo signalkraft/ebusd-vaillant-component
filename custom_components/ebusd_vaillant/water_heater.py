@@ -13,7 +13,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -21,6 +21,7 @@ from .const import CONF_AWAY_MODE_DURATION, DEFAULT_AWAY_MODE_DURATION, DOMAIN
 from .coordinator import EbusdCoordinator
 from .device import build_device_info
 from .discovery import DiscoveredWaterHeater, TopicConfig, _get
+from .entity_compat import NativeTemperatureMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,10 +56,9 @@ async def async_setup_entry(
     coordinator.add_listener(_on_discover)
 
 
-class EbusdWaterHeaterEntity(WaterHeaterEntity):
+class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
     """Water heater for a hot water circuit: temperature, operation mode, away mode, and on/off."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_translation_key = "ebusd_water_heater"
@@ -85,8 +85,8 @@ class EbusdWaterHeaterEntity(WaterHeaterEntity):
         else:
             self._attr_operation_list = config.operation_modes
         self._attr_current_operation: str | None = None
-        self._attr_current_temperature: float | None = None
-        self._attr_target_temperature: float | None = None
+        self._attr_native_current_temperature: float | None = None
+        self._attr_native_target_temperature: float | None = None
         self._holiday_start: str | None = None
         self._holiday_end: str | None = None
         self._sf_mode: str | None = None
@@ -179,14 +179,14 @@ class EbusdWaterHeaterEntity(WaterHeaterEntity):
     @callback
     def _handle_target_temp(self, value: Any) -> None:
         try:
-            self._attr_target_temperature = float(value)
+            self._attr_native_target_temperature = float(value)
         except (TypeError, ValueError):  # fmt: skip
             pass
 
     @callback
     def _handle_current_temp(self, value: Any) -> None:
         try:
-            self._attr_current_temperature = float(value)
+            self._attr_native_current_temperature = float(value)
         except (TypeError, ValueError):  # fmt: skip
             pass
 

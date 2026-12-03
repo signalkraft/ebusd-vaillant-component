@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import voluptuous as vol
@@ -18,6 +19,9 @@ SERVICE_CANCEL_COOLING_FOR_DAYS = "cancel_cooling_for_days"
 ATTR_DURATION_DAYS = "duration_days"
 
 _ENTITIES_KEY = f"{DOMAIN}_cooling_entities"
+
+# Home Assistant 2026.12 dropped the leading hass argument (it is taken from the call).
+_EXTRACT_TAKES_HASS = "hass" in inspect.signature(async_extract_entity_ids).parameters
 
 _METHODS = {
     SERVICE_SET_COOLING_FOR_DAYS: "async_set_cooling_for_days",
@@ -54,7 +58,11 @@ def async_register_services(hass: HomeAssistant) -> None:
         entities = {e.entity_id: e for e in hass.data.get(_ENTITIES_KEY, set())}
         explicit = set(cv.ensure_list(call.data.get(ATTR_ENTITY_ID) or []))
         targets = []
-        for entity_id in sorted(await async_extract_entity_ids(hass, call)):
+        if _EXTRACT_TAKES_HASS:
+            entity_ids = await async_extract_entity_ids(hass, call)  # type: ignore[call-arg,arg-type]
+        else:
+            entity_ids = await async_extract_entity_ids(call)
+        for entity_id in sorted(entity_ids):
             entity = entities.get(entity_id)
             if entity is not None and hasattr(entity, method):
                 targets.append(entity)

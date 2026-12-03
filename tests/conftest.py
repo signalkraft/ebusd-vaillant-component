@@ -3,6 +3,8 @@ from typing import Any
 
 import pytest
 import yaml
+from homeassistant.components.mqtt.const import DOMAIN as MQTT_DOMAIN
+from homeassistant.components.mqtt.models import DATA_MQTT
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -53,6 +55,15 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture
-def expected_lingering_timers() -> bool:
-    # MQTT mock leaves reconnect timers; suppress the framework's teardown check.
-    return True
+async def mqtt_mock(hass, mqtt_mock):
+    """Stop MQTT after the test, so its periodic timer does not linger.
+
+    The timer is cancelled when paho closes the socket, which the mocked client never does.
+    """
+    yield mqtt_mock
+    client = hass.data[DATA_MQTT].client
+    for entry in hass.config_entries.async_entries(MQTT_DOMAIN):
+        await hass.config_entries.async_unload(entry.entry_id)
+    if client._misc_timer:
+        client._misc_timer.cancel()
+        client._misc_timer = None

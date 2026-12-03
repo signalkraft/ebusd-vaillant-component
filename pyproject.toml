@@ -1,15 +1,17 @@
 [project]
 name = "ebusd-vaillant"
-version = "1.1.0"
+version = "1.1.1"
 description = "Home Assistant climate controls for Vaillant devices over ebusd"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.14.2"
 dependencies = []
 
 [project.optional-dependencies]
 test = [
     "pytest>=8",
-    "pytest-homeassistant-custom-component",
+    "pytest-homeassistant==2026.12.0",
+    # Required by the mqtt config flow (via hassio), not pulled in by pytest-homeassistant
+    "aiohasupervisor==0.11.0",
 ]
 
 [tool.ruff]
@@ -21,7 +23,16 @@ unfixable = ["F401"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# respx imports httpx before Home Assistant can alias it to httpx2, anyio is unused
+addopts = "-p no:respx -p no:anyio"
+# Warnings raised by third-party code, nothing to fix in this integration
+filterwarnings = [
+    "ignore:Inheritance class HomeAssistantApplication from web.Application is discouraged:DeprecationWarning",
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:backoff",
+    "ignore:It is recommended to use web.AppKey instances for keys:aiohttp.web_exceptions.NotAppKeyWarning:homeassistant.components.http.server",
+]
 
 [dependency-groups]
 dev = [

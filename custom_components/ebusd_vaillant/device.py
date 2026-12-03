@@ -24,22 +24,24 @@ def build_device_info(config) -> DeviceInfo:
     so its registry ID is always known here.  Older Home Assistant versions
     fall back to the deprecated identifier tuple.
     """
-    info = DeviceInfo(
-        identifiers={(DOMAIN, config.device_key)},
-        name=config.device_name,
-        manufacturer=config.manufacturer or DEFAULT_MANUFACTURER,
-        suggested_area=DEFAULT_AREA,
-    )
+    fields: dict = {
+        "identifiers": {(DOMAIN, config.device_key)},
+        "name": config.device_name,
+        "manufacturer": config.manufacturer or DEFAULT_MANUFACTURER,
+        "suggested_area": DEFAULT_AREA,
+    }
     if config.model:
-        info["model"] = config.model
+        fields["model"] = config.model
     if config.sw_version:
-        info["sw_version"] = config.sw_version
+        fields["sw_version"] = config.sw_version
     if config.hw_version:
-        info["hw_version"] = config.hw_version
+        fields["hw_version"] = config.hw_version
     if config.device_key != config.parent_key:
         parent_id = PARENT_DEVICE_IDS.get(config.parent_key)
         if _SUPPORTS_VIA_DEVICE_ID and parent_id:
-            info["via_device_id"] = parent_id
+            fields["via_device_id"] = parent_id
         else:
-            info["via_device"] = (DOMAIN, config.parent_key)
-    return info
+            fields["via_device"] = (DOMAIN, config.parent_key)
+    # DeviceInfo is a TypedDict before Home Assistant 2026.12 and a dataclass
+    # afterwards; building it from keyword arguments works for both.
+    return DeviceInfo(**fields)

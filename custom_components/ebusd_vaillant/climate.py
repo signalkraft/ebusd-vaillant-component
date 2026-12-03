@@ -18,7 +18,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -44,6 +44,7 @@ from .discovery import (
     TopicConfig,
     _get,
 )
+from .entity_compat import NativeTemperatureMixin
 from .services import register_climate_entity, unregister_climate_entity
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,10 +101,9 @@ async def async_setup_entry(
     coordinator.add_listener(_on_discover)
 
 
-class EbusdClimateEntity(ClimateEntity):
+class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
     """Climate entity for a heating zone: target temperature, HVAC mode, and boost/away presets."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_preset_modes = [PRESET_NONE, PRESET_BOOST, PRESET_AWAY]
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -132,10 +132,10 @@ class EbusdClimateEntity(ClimateEntity):
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_hvac_action = HVACAction.OFF
 
-        self._attr_current_temperature: float | None = None
-        self._attr_target_temperature: float | None = None
-        self._attr_target_temperature_high: float | None = None
-        self._attr_target_temperature_low: float | None = None
+        self._attr_native_current_temperature: float | None = None
+        self._attr_native_target_temperature: float | None = None
+        self._attr_native_target_temperature_high: float | None = None
+        self._attr_native_target_temperature_low: float | None = None
 
         self._holiday_start: str | None = None
         self._holiday_end: str | None = None
@@ -327,28 +327,28 @@ class EbusdClimateEntity(ClimateEntity):
     @callback
     def _handle_current_temp(self, value: Any) -> None:
         try:
-            self._attr_current_temperature = float(value)
+            self._attr_native_current_temperature = float(value)
         except TypeError, ValueError:
             pass
 
     @callback
     def _handle_target_temp(self, value: Any) -> None:
         try:
-            self._attr_target_temperature = float(value)
+            self._attr_native_target_temperature = float(value)
         except TypeError, ValueError:
             pass
 
     @callback
     def _handle_target_high(self, value: Any) -> None:
         try:
-            self._attr_target_temperature_high = float(value)
+            self._attr_native_target_temperature_high = float(value)
         except TypeError, ValueError:
             pass
 
     @callback
     def _handle_target_low(self, value: Any) -> None:
         try:
-            self._attr_target_temperature_low = float(value)
+            self._attr_native_target_temperature_low = float(value)
         except TypeError, ValueError:
             pass
 
@@ -540,10 +540,9 @@ class EbusdClimateEntity(ClimateEntity):
         await self.async_set_hvac_mode(HVACMode.OFF)
 
 
-class _EbusdSetpointBase(ClimateEntity):
+class _EbusdSetpointBase(NativeTemperatureMixin, ClimateEntity):
     """Shared base for simple setpoint-only climate entities (no modes or presets)."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_hvac_action = HVACAction.IDLE
@@ -617,9 +616,9 @@ class EbusdFlowTempRangeEntity(_EbusdSetpointBase):
         self._attr_min_temp = config.min_temp
         self._attr_max_temp = config.max_temp
         self._attr_target_temperature_step = config.temp_step
-        self._attr_target_temperature_low: float | None = None
-        self._attr_target_temperature_high: float | None = None
-        self._attr_current_temperature: float | None = None
+        self._attr_native_target_temperature_low: float | None = None
+        self._attr_native_target_temperature_high: float | None = None
+        self._attr_native_current_temperature: float | None = None
 
     async def async_added_to_hass(self) -> None:
         await self._subscribe(self._config.min_flow_temp, self._handle_min)
@@ -635,21 +634,21 @@ class EbusdFlowTempRangeEntity(_EbusdSetpointBase):
     @callback
     def _handle_min(self, value: Any) -> None:
         try:
-            self._attr_target_temperature_low = float(value)
+            self._attr_native_target_temperature_low = float(value)
         except TypeError, ValueError:
             pass
 
     @callback
     def _handle_max(self, value: Any) -> None:
         try:
-            self._attr_target_temperature_high = float(value)
+            self._attr_native_target_temperature_high = float(value)
         except TypeError, ValueError:
             pass
 
     @callback
     def _handle_current_flow_temp(self, value: Any) -> None:
         try:
-            self._attr_current_temperature = float(value)
+            self._attr_native_current_temperature = float(value)
         except TypeError, ValueError:
             pass
 

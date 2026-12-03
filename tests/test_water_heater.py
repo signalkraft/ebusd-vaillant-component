@@ -4,7 +4,7 @@ import json
 
 import pytest
 from homeassistant.const import ATTR_TEMPERATURE
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
 )
