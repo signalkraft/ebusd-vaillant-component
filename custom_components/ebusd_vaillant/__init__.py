@@ -23,6 +23,8 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import EbusdCoordinator
+from .device import PARENT_DEVICE_IDS
+from .services import async_register_services, async_unregister_services
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,18 +61,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_update_options))
 
     # Register the parent system device so that sub-devices can reference it
-    # via via_device=(DOMAIN, prefix) before their own entities are created.
+    # via via_device_id before their own entities are created.
     # async_get_or_create is idempotent; repeated calls on reload just update
     # the existing entry (e.g. with a freshly discovered manufacturer).
-    dr.async_get(hass).async_get_or_create(
+    parent = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, prefix)},
         name=display_name,
         manufacturer=coordinator.manufacturer,
         suggested_area=DEFAULT_AREA,
     )
+    PARENT_DEVICE_IDS[prefix] = parent.id
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_register_services(hass)
 
     if not hass.services.has_service(DOMAIN, SERVICE_DUMP_MQTT):
 
@@ -154,7 +158,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if coordinator:
         coordinator.async_stop()
+    prefix = entry.data.get(CONF_MQTT_PREFIX, DEFAULT_MQTT_PREFIX)
+    PARENT_DEVICE_IDS.pop(prefix, None)
     if not hass.data.get(DOMAIN):
         hass.services.async_remove(DOMAIN, SERVICE_DUMP_MQTT)
         hass.services.async_remove(DOMAIN, SERVICE_RECORD_TOPIC)
+        async_unregister_services(hass)
     return unloaded

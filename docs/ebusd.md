@@ -98,3 +98,19 @@ If eBUS signal is not acquired, check the physical connection of the adapter to 
 
 If the ebusd Vaillant integration shows no entities, [check the Home Assistant logs](https://my.home-assistant.io/redirect/logs/).
 Then [dump ebusd MQTT data](data-capture.md) and add both logs & the data dump [to a new ticket](https://github.com/signalkraft/ebusd-vaillant-component/issues/new).
+
+### Service calls succeed but nothing happens
+
+The integration publishes writes to `{prefix}/{device}/{message}/set`. A
+successful Home Assistant service call only means that the message was handed
+to MQTT; it does not mean ebusd accepted it. Check:
+
+1. ebusd is not started with `--readonly` (this silently drops all writes).
+2. The loaded CSV definitions contain a writable (`w`) message for the value:
+   `ebusctl find -w` should list it.
+3. The controller accepts the write in its current state (for example a zone
+   that is switched off may reject a setpoint).
+
+The integration logs a warning when it has no write topic at all, including a
+pointer to these checks. Common causes are missing `w` definitions in older
+CSV files and a read-only ebusd access level.

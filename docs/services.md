@@ -26,6 +26,8 @@ Available on: `EbusdClimateEntity`
 | [`set_preset_mode`](https://my.home-assistant.io/redirect/developer_call_service/?service=climate.set_preset_mode) | Set preset mode. | `preset_mode` (str) |
 | [`turn_on`](https://my.home-assistant.io/redirect/developer_call_service/?service=climate.turn_on) | Turn the climate entity on. | -- |
 | [`turn_off`](https://my.home-assistant.io/redirect/developer_call_service/?service=climate.turn_off) | Turn the climate entity off. | -- |
+| [`ebusd_vaillant.set_cooling_for_days`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.set_cooling_for_days) | Start the controller's manual cooling season window. | `duration_days` (int, 1-365) |
+| [`ebusd_vaillant.cancel_cooling_for_days`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.cancel_cooling_for_days) | Cancel the cooling season window and turn cooling off. | -- |
 
 ## Water Heater
 

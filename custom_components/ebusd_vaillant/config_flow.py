@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 
 from .const import (
     CONF_AWAY_MODE_DURATION,
+    CONF_COOLING,
     CONF_MAX_ZONES,
     CONF_MQTT_PREFIX,
     CONF_NAME,
@@ -22,7 +23,9 @@ from .const import (
     CONF_QUICK_VETO_DURATION,
     CONF_QUICK_VETO_TEMP,
     CONF_ZONES_WITH_TEMP_ONLY,
+    COOLING_OPTIONS,
     DEFAULT_AWAY_MODE_DURATION,
+    DEFAULT_COOLING,
     DEFAULT_MAX_ZONES,
     DEFAULT_MQTT_PREFIX,
     DEFAULT_NAME,
@@ -117,5 +120,9 @@ class EbusdVaillantOptionsFlow(OptionsFlow):
                         CONF_ZONES_WITH_TEMP_ONLY, DEFAULT_ZONES_WITH_TEMP_ONLY
                     ),
                 ): bool,
+                vol.Optional(
+                    CONF_COOLING,
+                    default=self._config_entry.options.get(CONF_COOLING, DEFAULT_COOLING),
+                ): vol.In(COOLING_OPTIONS),
             }
         )

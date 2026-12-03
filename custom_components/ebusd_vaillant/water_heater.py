@@ -222,35 +222,56 @@ class EbusdWaterHeaterEntity(WaterHeaterEntity):
         _LOGGER.debug("MQTT publish: %s -> %s", topic, payload)
         await mqtt.async_publish(self.hass, topic, payload)
 
+    def _warn_no_write(self, what: str) -> None:
+        _LOGGER.warning(
+            "Cannot set %s for %s: no ebusd write topic. Check that ebusd is not "
+            "started with --readonly and that the loaded CSV definitions contain a "
+            "writable message (ebusctl find -w).",
+            what,
+            self.entity_id,
+        )
+
+    async def _write_holiday(self, cfg: TopicConfig | None, value: str) -> None:
+        if cfg is None or cfg.write_topic is None:
+            self._warn_no_write("away mode")
+            return
+        await self._publish(cfg.write_topic, value)
+
     async def async_turn_away_mode_on(self) -> None:
         today = datetime.now().date()
         start_str = today.strftime(_DATE_FMT)
         end_str = (today + timedelta(days=self._away_duration)).strftime(_DATE_FMT)
-        await self._publish(self._config.holiday_start.write_topic, start_str)
-        await self._publish(self._config.holiday_end.write_topic, end_str)
+        await self._write_holiday(self._config.holiday_start, start_str)
+        await self._write_holiday(self._config.holiday_end, end_str)
 
     async def async_turn_away_mode_off(self) -> None:
-        await self._publish(self._config.holiday_start.write_topic, _HOLIDAY_RESET)
-        await self._publish(self._config.holiday_end.write_topic, _HOLIDAY_RESET)
+        await self._write_holiday(self._config.holiday_start, _HOLIDAY_RESET)
+        await self._write_holiday(self._config.holiday_end, _HOLIDAY_RESET)
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is None:
             return
         cfg = self._config.target_temperature
-        if cfg.write_topic:
-            await mqtt.async_publish(self.hass, cfg.write_topic, str(temp))
+        if cfg.write_topic is None:
+            self._warn_no_write("temperature")
+            return
+        await mqtt.async_publish(self.hass, cfg.write_topic, str(temp))
 
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         if operation_mode == "boost":
             if self._config.sf_mode and self._config.sf_mode.write_topic:
                 await self._publish(self._config.sf_mode.write_topic, "load")
+            else:
+                self._warn_no_write("boost")
             return
         if self._config.sf_mode and self._config.sf_mode.write_topic and self._sf_mode == "load":
             await self._publish(self._config.sf_mode.write_topic, "auto")
         cfg = self._config.mode
-        if cfg.write_topic:
-            await self._publish(cfg.write_topic, operation_mode)
+        if cfg.write_topic is None:
+            self._warn_no_write("operation mode")
+            return
+        await self._publish(cfg.write_topic, operation_mode)
 
     async def async_turn_on(self) -> None:
         await self.async_set_operation_mode("auto")

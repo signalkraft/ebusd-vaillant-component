@@ -20,3 +20,34 @@ record_topic_changes:
           min: 1
           max: 3600
           unit_of_measurement: s
+
+set_cooling_for_days:
+  name: Set cooling for days
+  description: >
+    Enable the controller's "manual cooling for several days" feature for a
+    heating zone by writing the cooling start and end dates.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain: climate
+  fields:
+    duration_days:
+      name: Duration
+      description: Number of days to cool (1-365).
+      required: true
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 365
+          unit_of_measurement: d
+
+cancel_cooling_for_days:
+  name: Cancel cooling for days
+  description: >
+    Cancel the "manual cooling for several days" window by writing past dates
+    and switching the cooling mode off.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain: climate

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -33,6 +33,7 @@ from .const import (
     DEFAULT_QUICK_VETO_TEMP,
     DOMAIN,
     EBUSD_TO_HA_HVAC,
+    HA_TO_EBUSD_COOLING,
     HA_TO_EBUSD_HVAC,
 )
 from .coordinator import EbusdCoordinator
@@ -43,6 +44,7 @@ from .discovery import (
     TopicConfig,
     _get,
 )
+from .services import register_climate_entity, unregister_climate_entity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,6 +142,9 @@ class EbusdClimateEntity(ClimateEntity):
         self._quick_veto_end_date: str | None = None
         self._quick_veto_end_time: str | None = None
 
+        self._heating_mode: str | None = None
+        self._cooling_mode: str | None = None
+
         self._run_data_statuscode: str | None = None
         self._hc_statuscode: str | None = None
 
@@ -157,7 +162,10 @@ class EbusdClimateEntity(ClimateEntity):
         self._unsubscribe: list[Any] = []
 
     async def async_added_to_hass(self) -> None:
+        register_climate_entity(self.hass, self)
         await self._subscribe(self._config.mode, self._handle_mode)
+        if self._config.mode_cooling:
+            await self._subscribe(self._config.mode_cooling, self._handle_cooling_mode)
         if self._config.current_temperature:
             await self._subscribe(self._config.current_temperature, self._handle_current_temp)
         if self._config.target_temperature:
@@ -184,6 +192,7 @@ class EbusdClimateEntity(ClimateEntity):
             await self._subscribe(self._config.hc_status, self._handle_hc_statuscode)
 
     async def async_will_remove_from_hass(self) -> None:
+        unregister_climate_entity(self.hass, self)
         for unsub in self._unsubscribe:
             unsub()
 
@@ -219,6 +228,12 @@ class EbusdClimateEntity(ClimateEntity):
             val = coordinator.get_current_value(config.hc_status)
             if val is not None:
                 self._handle_hc_statuscode(val)
+        if config.mode_cooling and not self._config.mode_cooling:
+            await self._subscribe(config.mode_cooling, self._handle_cooling_mode)
+            val = coordinator.get_current_value(config.mode_cooling)
+            if val is not None:
+                self._handle_cooling_mode(val)
+        self._attr_hvac_modes = [_HA_HVAC_MODE[m] for m in config.hvac_modes if m in _HA_HVAC_MODE]
         self._config = config
         self.async_write_ha_state()
 
@@ -271,9 +286,33 @@ class EbusdClimateEntity(ClimateEntity):
 
     @callback
     def _handle_mode(self, value: str) -> None:
-        ha_mode = EBUSD_TO_HA_HVAC.get(str(value), "off")
-        self._attr_hvac_mode = _HA_HVAC_MODE.get(ha_mode, HVACMode.OFF)
+        self._heating_mode = str(value)
+        self._attr_hvac_mode = self._compute_hvac_mode()
         self._attr_hvac_action = self._determine_hvac_action()
+
+    @callback
+    def _handle_cooling_mode(self, value: str) -> None:
+        self._cooling_mode = str(value)
+        self._attr_hvac_mode = self._compute_hvac_mode()
+        self._attr_hvac_action = self._determine_hvac_action()
+
+    def _compute_hvac_mode(self) -> HVACMode:
+        """Combine the heating and cooling op-mode topics into one HVAC mode.
+
+        An active cooling mode (``day`` = manual) wins over the heating mode;
+        otherwise the heating mode decides.  A scheduled cooling mode (``auto``)
+        only surfaces as auto when heating is off.
+        """
+        if self._cooling_mode == "day":
+            return HVACMode.COOL
+        if self._heating_mode is not None:
+            mode = _HA_HVAC_MODE.get(EBUSD_TO_HA_HVAC.get(self._heating_mode, "off"), HVACMode.OFF)
+            if mode == HVACMode.OFF and self._cooling_mode == "auto":
+                return HVACMode.AUTO
+            return mode
+        if self._cooling_mode == "auto":
+            return HVACMode.AUTO
+        return HVACMode.OFF
 
     @callback
     def _handle_run_data_statuscode(self, value: Any) -> None:
@@ -358,6 +397,23 @@ class EbusdClimateEntity(ClimateEntity):
         _LOGGER.debug("MQTT publish: %s -> %s", topic, payload)
         await mqtt.async_publish(self.hass, topic, payload)
 
+    def _warn_no_write(self, what: str, cfg: TopicConfig | None) -> None:
+        """Log a diagnosable warning when a required write topic is unavailable."""
+        _LOGGER.warning(
+            "Cannot set %s for %s: no ebusd write topic. Check that ebusd is not "
+            "started with --readonly and that the loaded CSV definitions contain a "
+            "writable message for this value (ebusctl find -w).",
+            what,
+            self.entity_id or self._config.name,
+        )
+
+    async def _write_mode(self, cfg: TopicConfig | None, value: str) -> None:
+        if cfg is None or cfg.write_topic is None:
+            self._warn_no_write("HVAC mode", cfg)
+            return
+        payload = json.dumps({cfg.write_key: value}) if cfg.write_key else value
+        await self._publish(cfg.write_topic, payload)
+
     async def _cancel_quick_veto(self) -> None:
         if self._config.quick_veto_duration and self._config.quick_veto_duration.write_topic:
             await self._publish(self._config.quick_veto_duration.write_topic, "0")
@@ -382,34 +438,85 @@ class EbusdClimateEntity(ClimateEntity):
             today = datetime.now().date()
             start_str = today.strftime(_DATE_FMT)
             end_str = (today + timedelta(days=self._away_duration)).strftime(_DATE_FMT)
-            if self._config.holiday_start:
-                await self._publish(self._config.holiday_start.write_topic, start_str)
-            if self._config.holiday_end:
-                await self._publish(self._config.holiday_end.write_topic, end_str)
+            await self._write_holiday(self._config.holiday_start, start_str)
+            await self._write_holiday(self._config.holiday_end, end_str)
         elif preset_mode != PRESET_AWAY and current == PRESET_AWAY:
-            if self._config.holiday_start:
-                await self._publish(self._config.holiday_start.write_topic, _HOLIDAY_RESET)
-            if self._config.holiday_end:
-                await self._publish(self._config.holiday_end.write_topic, _HOLIDAY_RESET)
+            await self._write_holiday(self._config.holiday_start, _HOLIDAY_RESET)
+            await self._write_holiday(self._config.holiday_end, _HOLIDAY_RESET)
+
+    async def _write_holiday(self, cfg: TopicConfig | None, value: str) -> None:
+        if cfg is None or cfg.write_topic is None:
+            self._warn_no_write("holiday date", cfg)
+            return
+        await self._publish(cfg.write_topic, value)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        ebusd_mode = HA_TO_EBUSD_HVAC.get(hvac_mode.value, "auto")
-        cfg = self._config.mode
-        if cfg.write_topic is None:
+        if hvac_mode == HVACMode.COOL:
+            if self._config.mode_cooling is None:
+                self._warn_no_write("cooling mode", self._config.mode_cooling)
+                return
+            # Wake the heating circuit if it is off so cooling can run, then
+            # select manual cooling (day) on the separate cooling op-mode topic.
+            if self._heating_mode == "off":
+                await self._write_mode(self._config.mode, "auto")
+            await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["cool"])
             return
-        if cfg.write_key:
-            payload = json.dumps({cfg.write_key: ebusd_mode})
+        if hvac_mode == HVACMode.HEAT:
+            await self._write_mode(self._config.mode, HA_TO_EBUSD_HVAC["heat"])
+            return
+        if hvac_mode == HVACMode.AUTO:
+            await self._write_mode(self._config.mode, HA_TO_EBUSD_HVAC["auto"])
+            if self._config.mode_cooling is not None:
+                await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["auto"])
+            return
+        if hvac_mode == HVACMode.OFF:
+            await self._write_mode(self._config.mode, HA_TO_EBUSD_HVAC["off"])
+            if self._config.mode_cooling is not None:
+                await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["off"])
+            return
+        self._warn_no_write(f"HVAC mode {hvac_mode}", self._config.mode)
+
+    async def _write_cooling_date(self, cfg: TopicConfig | None, value: date) -> None:
+        if cfg is None or cfg.write_topic is None:
+            self._warn_no_write("cooling date", cfg)
+            return
+        if cfg.write_fields:
+            values = {"day": value.day, "month": value.month, "year": value.year % 100}
+            payload = json.dumps({name: values.get(name.lower(), 0) for name in cfg.write_fields})
         else:
-            payload = ebusd_mode
+            # ebusd's CSV date messages use "day;month;year" (two-digit year).
+            payload = f"{value.day};{value.month};{value.year % 100}"
         await self._publish(cfg.write_topic, payload)
+
+    async def _write_cooling_dates(self, start: date, end: date) -> None:
+        await self._write_cooling_date(self._config.cooling_start, start)
+        await self._write_cooling_date(self._config.cooling_end, end)
+
+    async def async_set_cooling_for_days(self, duration_days: int) -> None:
+        """Start manual cooling for *duration_days* (the ebusd_vaillant service)."""
+        today = date.today()
+        await self._write_cooling_dates(today, today + timedelta(days=duration_days))
+        if self._config.mode_cooling is not None:
+            await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["cool"])
+
+    async def async_cancel_cooling_for_days(self) -> None:
+        """Cancel the cooling season window by writing past dates."""
+        past = date(2019, 1, 1)
+        await self._write_cooling_dates(past, past)
+        if self._config.mode_cooling is not None:
+            await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["off"])
 
     async def _publish_quick_veto(self, temp: float) -> None:
         qv = self._config.quick_veto_temp
         if qv and qv.write_topic:
             await self._publish(qv.write_topic, str(temp))
+        else:
+            self._warn_no_write("quick veto temperature", qv)
         qd = self._config.quick_veto_duration
         if qd and qd.write_topic:
             await self._publish(qd.write_topic, str(self._quick_veto_duration))
+        else:
+            self._warn_no_write("quick veto duration", qd)
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         if ATTR_TEMPERATURE in kwargs and self._config.target_temperature:
@@ -421,6 +528,8 @@ class EbusdClimateEntity(ClimateEntity):
             cfg = self._config.target_temperature_high
             if cfg.write_topic:
                 await self._publish(cfg.write_topic, str(high))
+            else:
+                self._warn_no_write("target temperature", cfg)
         if low is not None and self._config.target_temperature_low:
             await self._publish_quick_veto(low)
 

@@ -186,8 +186,14 @@ async def test_set_hvac_mode_heat_maps_to_day(hass, setup_entry, mqtt_client_moc
     assert published.get(f"{MQTT_PREFIX}/{DEVICE}/Z1OpMode/set") == "day"
 
 
-async def test_set_hvac_mode_cool_maps_to_night(hass, setup_entry, mqtt_client_mock):
+async def test_set_hvac_mode_cool_writes_cooling_topic(hass, setup_entry, mqtt_client_mock):
     await _fire(hass)
+    cooling_topic = f"{MQTT_PREFIX}/{DEVICE}/Z1OpModeCooling"
+    async_fire_mqtt_message(hass, cooling_topic, json.dumps({"value": {"value": "off"}}))
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, cooling_topic, json.dumps({"value": {"value": "off"}}))
+    await hass.async_block_till_done()
+
     entity_id = _climate(hass).entity_id
     mqtt_client_mock.publish.reset_mock()
     await hass.services.async_call(
@@ -197,7 +203,24 @@ async def test_set_hvac_mode_cool_maps_to_night(hass, setup_entry, mqtt_client_m
         blocking=True,
     )
     published = _published(mqtt_client_mock)
-    assert published.get(f"{MQTT_PREFIX}/{DEVICE}/Z1OpMode/set") == "night"
+    assert published.get(f"{cooling_topic}/set") == "day"
+    assert f"{MQTT_PREFIX}/{DEVICE}/Z1OpMode/set" not in published
+
+
+async def test_set_hvac_mode_cool_without_cooling_topic_does_not_write(
+    hass, setup_entry, mqtt_client_mock, caplog
+):
+    await _fire(hass)
+    entity_id = _climate(hass).entity_id
+    mqtt_client_mock.publish.reset_mock()
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {"entity_id": entity_id, "hvac_mode": HVACMode.COOL},
+        blocking=True,
+    )
+    assert _published(mqtt_client_mock) == {}
+    assert "Cannot set cooling mode" in caplog.text
 
 
 async def test_set_temperature_range_publishes(hass, setup_entry, mqtt_client_mock):
@@ -784,3 +807,91 @@ async def test_two_zones_differ_by_hc_status(hass, setup_entry):
     states = {s.name: s for s in hass.states.async_all("climate")}
     assert states["Vaillant Zone 1"].attributes.get("hvac_action") == HVACAction.HEATING
     assert states["Vaillant Zone 2"].attributes.get("hvac_action") == HVACAction.IDLE
+
+
+# ---------------------------------------------------------------------------
+# Cooling (#13)
+# ---------------------------------------------------------------------------
+
+COOLING_MSGS: dict[str, dict] = {
+    **VRC720_MSGS,
+    f"{MQTT_PREFIX}/{DEVICE}/Z1OpModeCooling": {"value": {"value": "off"}},
+    f"{MQTT_PREFIX}/{DEVICE}/CoolingStartDate": {
+        "day": {"value": 8},
+        "month": {"value": 9},
+        "year": {"value": 26},
+    },
+    f"{MQTT_PREFIX}/{DEVICE}/CoolingEndDate": {
+        "day": {"value": 10},
+        "month": {"value": 9},
+        "year": {"value": 26},
+    },
+}
+
+
+async def test_cooling_mode_shows_cool_when_manual_cooling(hass, setup_entry):
+    await _fire(hass, COOLING_MSGS)
+    assert _climate(hass).state == HVACMode.AUTO
+    async_fire_mqtt_message(
+        hass,
+        f"{MQTT_PREFIX}/{DEVICE}/Z1OpModeCooling",
+        json.dumps({"value": {"value": "day"}}),
+    )
+    await hass.async_block_till_done()
+    assert _climate(hass).state == HVACMode.COOL
+
+
+async def test_cooling_date_entities(hass, setup_entry):
+    await _fire(hass, COOLING_MSGS)
+    states = {s.name: s for s in hass.states.async_all("datetime")}
+    start = next(s for name, s in states.items() if name.endswith("Cooling Season Start"))
+    end = next(s for name, s in states.items() if name.endswith("Cooling Season End"))
+    assert start.state.startswith("2026-09-08")
+    assert end.state.startswith("2026-09-10")
+
+
+async def test_set_cooling_for_days_service(hass, setup_entry, mqtt_client_mock):
+    await _fire(hass, COOLING_MSGS)
+    entity_id = _climate(hass).entity_id
+    mqtt_client_mock.publish.reset_mock()
+    await hass.services.async_call(
+        DOMAIN,
+        "set_cooling_for_days",
+        {"entity_id": entity_id, "duration_days": 3},
+        blocking=True,
+    )
+    published = _published(mqtt_client_mock)
+    from datetime import date, timedelta
+
+    today = date.today()
+    end = today + timedelta(days=3)
+    assert json.loads(published[f"{MQTT_PREFIX}/{DEVICE}/CoolingStartDate/set"]) == {
+        "day": today.day,
+        "month": today.month,
+        "year": today.year % 100,
+    }
+    assert json.loads(published[f"{MQTT_PREFIX}/{DEVICE}/CoolingEndDate/set"]) == {
+        "day": end.day,
+        "month": end.month,
+        "year": end.year % 100,
+    }
+    assert published[f"{MQTT_PREFIX}/{DEVICE}/Z1OpModeCooling/set"] == "day"
+
+
+async def test_cancel_cooling_for_days_service(hass, setup_entry, mqtt_client_mock):
+    await _fire(hass, COOLING_MSGS)
+    entity_id = _climate(hass).entity_id
+    mqtt_client_mock.publish.reset_mock()
+    await hass.services.async_call(
+        DOMAIN,
+        "cancel_cooling_for_days",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    published = _published(mqtt_client_mock)
+    assert json.loads(published[f"{MQTT_PREFIX}/{DEVICE}/CoolingStartDate/set"]) == {
+        "day": 1,
+        "month": 1,
+        "year": 19,
+    }
+    assert published[f"{MQTT_PREFIX}/{DEVICE}/Z1OpModeCooling/set"] == "off"

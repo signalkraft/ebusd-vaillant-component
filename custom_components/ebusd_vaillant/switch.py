@@ -143,7 +143,16 @@ class EbusdAwayModeSwitch(SwitchEntity):
         except ValueError:
             return False
 
-    async def _publish(self, topic: str, payload: str) -> None:
+    async def _publish(self, topic: str | None, payload: str) -> None:
+        if topic is None:
+            _LOGGER.warning(
+                "Cannot write %s for %s: no ebusd write topic. Check that ebusd is "
+                "not started with --readonly and that the loaded CSV definitions "
+                "contain a writable message (ebusctl find -w).",
+                self._attr_name,
+                self.entity_id or self._attr_name,
+            )
+            return
         _LOGGER.debug("MQTT publish: %s -> %s", topic, payload)
         await mqtt.async_publish(self.hass, topic, payload)
 
@@ -224,7 +233,16 @@ class EbusdHwcAwayModeSwitch(SwitchEntity):
         except ValueError:
             return False
 
-    async def _publish(self, topic: str, payload: str) -> None:
+    async def _publish(self, topic: str | None, payload: str) -> None:
+        if topic is None:
+            _LOGGER.warning(
+                "Cannot write %s for %s: no ebusd write topic. Check that ebusd is "
+                "not started with --readonly and that the loaded CSV definitions "
+                "contain a writable message (ebusctl find -w).",
+                self._attr_name,
+                self.entity_id or self._attr_name,
+            )
+            return
         _LOGGER.debug("MQTT publish: %s -> %s", topic, payload)
         await mqtt.async_publish(self.hass, topic, payload)
 
@@ -291,7 +309,16 @@ class EbusdHwcBoostSwitch(SwitchEntity):
     def is_on(self) -> bool:
         return self._sf_mode == "load"
 
-    async def _publish(self, topic: str, payload: str) -> None:
+    async def _publish(self, topic: str | None, payload: str) -> None:
+        if topic is None:
+            _LOGGER.warning(
+                "Cannot write %s for %s: no ebusd write topic. Check that ebusd is "
+                "not started with --readonly and that the loaded CSV definitions "
+                "contain a writable message (ebusctl find -w).",
+                self._attr_name,
+                self.entity_id or self._attr_name,
+            )
+            return
         _LOGGER.debug("MQTT publish: %s -> %s", topic, payload)
         await mqtt.async_publish(self.hass, topic, payload)
 
@@ -379,7 +406,16 @@ class EbusdQuickVetoSwitch(SwitchEntity):
         except ValueError:
             return False
 
-    async def _publish(self, topic: str, payload: str) -> None:
+    async def _publish(self, topic: str | None, payload: str) -> None:
+        if topic is None:
+            _LOGGER.warning(
+                "Cannot write %s for %s: no ebusd write topic. Check that ebusd is "
+                "not started with --readonly and that the loaded CSV definitions "
+                "contain a writable message (ebusctl find -w).",
+                self._attr_name,
+                self.entity_id or self._attr_name,
+            )
+            return
         _LOGGER.debug("MQTT publish: %s -> %s", topic, payload)
         await mqtt.async_publish(self.hass, topic, payload)
 

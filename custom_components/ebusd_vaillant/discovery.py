@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .const import DEVICE_TYPE_LABELS
+from .const import DEVICE_TYPE_LABELS, META_DEVICE_NAMES
 
 
 @dataclass
@@ -18,6 +18,10 @@ class TopicConfig:
     write_topic: str | None = None
     # for multi-field write payloads: the key to wrap the value in, e.g. "hcmode"
     write_key: str | None = None
+    # for multi-field write payloads made of several values (e.g. a date split
+    # into day/month/year): field names in payload order.  When set, writes are
+    # JSON objects instead of scalars.
+    write_fields: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -42,6 +46,12 @@ class DiscoveredClimate:
     has_quick_veto: bool = False
     run_data_status: TopicConfig | None = None
     hc_status: TopicConfig | None = None
+    # Cooling: separate op-mode topic plus the "manual cooling for several days"
+    # date window (CoolingStartDate / CoolingEndDate).
+    mode_cooling: TopicConfig | None = None
+    cooling_start: TopicConfig | None = None
+    cooling_end: TopicConfig | None = None
+    cooling: bool = True
     min_temp: float = 5.0
     max_temp: float = 30.0
     temp_step: float = 0.5
@@ -203,6 +213,30 @@ def _pressure(topics: tuple[str, ...], name: str, key: str) -> SensorConfig:
 # HA Energy dashboard compatible: cumulative kWh values use total_increasing.
 # Sensors tagged device_role="hwc" are placed on the Hot Water device (if present).
 _SENSOR_CONFIGS: list[SensorConfig] = [
+    SensorConfig(
+        ("DisplayedOutsideTemp", "OutsideTemp"),
+        "Outside Temperature",
+        "measurement",
+        "°C",
+        "temperature",
+        key="outside_temperature",
+    ),
+    SensorConfig(
+        ("OutsideTempAvg",),
+        "Outside Temperature Average",
+        "measurement",
+        "°C",
+        "temperature",
+        key="outside_temperature_average",
+    ),
+    SensorConfig(
+        ("MaxRoomHumidity",),
+        "Maximum Room Humidity",
+        "measurement",
+        "%",
+        "humidity",
+        key="max_room_humidity",
+    ),
     _pressure(("WaterPressure", "DisplaySystemPressure"), "Water Pressure", "pressure"),
     _power("PowerConsumptionHmu", "Heat Pump Electrical Power"),
     _power("CurrentConsumedPower", "Electrical Power Consumed"),
@@ -355,6 +389,100 @@ def _is_number(v: Any) -> bool:
         return False
 
 
+_TRUE_VALUES = frozenset({"1", "yes", "on", "true", "enabled"})
+_FALSE_VALUES = frozenset({"0", "no", "off", "false", "disabled"})
+
+
+def _parse_flag(value: Any) -> bool | None:
+    """Interpret an ebusd on/off style value."""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in _TRUE_VALUES:
+        return True
+    if text in _FALSE_VALUES:
+        return False
+    return None
+
+
+def _first_value(by_device: dict[str, dict[str, Any]], role: str, **fmt_kwargs: Any) -> Any:
+    """Return the first non-null value for *role* across all devices."""
+    for device_id, msgs in by_device.items():
+        if device_id.lower().startswith("scan."):
+            continue
+        key, fld = _find_nested(msgs, role, **fmt_kwargs)
+        if key is not None:
+            value = _get(msgs[key], fld)
+            if value is not None:
+                return value
+    return None
+
+
+def _global_cooling(by_device: dict[str, dict[str, Any]]) -> bool | None:
+    """Whether the system has cooling, from system-wide signals.
+
+    An explicit ``ActiveCoolingEnabled`` wins.  Otherwise any sign that cooling
+    has run (a positive ``YieldCooling``, ``SetMode.releasecooling`` or a
+    ``cool_*`` status code) means yes; a cooling yield of exactly 0 means no.
+    ``None`` means unknown.
+    """
+    explicit = _parse_flag(_first_value(by_device, "cooling_enabled"))
+    if explicit is not None:
+        return explicit
+    yield_value = _first_value(by_device, "cooling_yield")
+    if _is_number(yield_value) and float(yield_value) > 0:
+        return True
+    if _parse_flag(_first_value(by_device, "cooling_release")):
+        return True
+    status = _first_value(by_device, "run_data_status")
+    if status is not None and str(status).startswith("cool_"):
+        return True
+    if _is_number(yield_value):
+        return False
+    return None
+
+
+def _zone_cooling(
+    by_device: dict[str, dict[str, Any]], zone: int, mode: str, global_cooling: bool | None
+) -> bool:
+    """Whether a zone offers cooling, given the configured override and signals."""
+    if mode == "enabled":
+        return True
+    if mode == "disabled":
+        return False
+    explicit = _parse_flag(_first_value(by_device, "zone_cooling_enabled", n=zone))
+    if explicit is not None:
+        return explicit
+    # Unknown keeps the behaviour before the cooling option existed: offer cooling.
+    return global_cooling is not False
+
+
+def _date_topic_config(
+    prefix: str, device: str, msg: str, payload: Any, writable: bool = True
+) -> TopicConfig:
+    """Build a TopicConfig for a date message.
+
+    ebusd publishes dates either as a structured day/month/year message or as
+    a plain string.  Structured payloads are read as the raw dict and written
+    as a JSON object with those three fields.
+    """
+    write = f"{prefix}/{device}/{msg}/set" if writable else None
+    if isinstance(payload, dict):
+        keys = {k.lower(): k for k in payload}
+        if {"day", "month", "year"} <= set(keys):
+            return TopicConfig(
+                read_topic=f"{prefix}/{device}/{msg}",
+                field="",
+                write_topic=write,
+                write_fields=(keys["day"], keys["month"], keys["year"]),
+            )
+    return TopicConfig(
+        read_topic=f"{prefix}/{device}/{msg}",
+        field=_infer_field(payload),
+        write_topic=write,
+    )
+
+
 # Extensible key-pattern table.
 # Each role maps to an ordered list of candidate key name patterns.
 # "{n}" is replaced with the zone number where applicable.
@@ -371,10 +499,24 @@ _ROLE_PATTERNS: dict[str, list[str]] = {
     "zone_op_mode": [
         "Z{n}OpMode",
         "z{n}OpModeHeating",
-        "z{n}OpModeCooling",
         "z{n}OpMode",
     ],
+    "zone_op_mode_cooling": [
+        "Z{n}OpModeCooling",
+        "z{n}OpModeCooling",
+    ],
     "zone_room_temp": ["Z{n}RoomTemp", "z{n}RoomTemp"],
+    "zone_room_humidity": ["Z{n}RoomHumidity", "z{n}RoomHumidity"],
+    "zone_cooling_start": [
+        "CoolingStartDate",
+        "Z{n}CoolingStartDate",
+        "z{n}CoolingStartDate",
+    ],
+    "zone_cooling_end": [
+        "CoolingEndDate",
+        "Z{n}CoolingEndDate",
+        "z{n}CoolingEndDate",
+    ],
     "zone_day_temp": [
         "Z{n}DayTemp",
         "Z{n}ManualTemp",
@@ -416,6 +558,10 @@ _ROLE_PATTERNS: dict[str, list[str]] = {
     "hc_max_flow_temp": ["Hc{n}MaxFlowTempDesired"],
     "hc_min_cool_temp": ["Hc{n}MinCoolTempDesired", "Hc{n}MinCoolingTempDesired"],
     "hc_current_flow_temp": ["Hc{n}FlowTemp", "DisplayedHc{n}FlowTemp", "Hc{n}FlowTempCurrent"],
+    "zone_cooling_enabled": ["Hc{n}CoolingEnabled", "Z{n}CoolingEnabled"],
+    "cooling_enabled": ["ActiveCoolingEnabled"],
+    "cooling_yield": ["YieldCooling"],
+    "cooling_release": ["releasecooling"],
 }
 
 
@@ -498,6 +644,7 @@ def _analyze(
     display_name: str = "Vaillant",
     max_zones: int = 4,
     zones_with_temp_only: bool = True,
+    cooling_mode: str = "auto",
 ) -> list[
     DiscoveredClimate
     | DiscoveredWaterHeater
@@ -543,10 +690,12 @@ def _analyze(
 
     # Discover manufacturer once (all devices on a Vaillant bus share the same MF).
     _mf = discover_manufacturer(by_device)
+    _global_cool = _global_cooling(by_device)
+    _outdoor_found = False
 
     for device_id, msgs in by_device.items():
         # Skip ebusd meta-devices that carry no heating entities.
-        if device_id.lower().startswith("scan."):
+        if device_id.lower().startswith("scan.") or device_id.lower() in META_DEVICE_NAMES:
             continue
 
         # Per-device hardware metadata (model, sw/hw version) from scan data.
@@ -717,11 +866,19 @@ def _analyze(
                 if _get(msgs[zrm_key], zrm_field) == "none":
                     continue
 
-            hvac_modes = ["auto", "heat", "cool", "off"]
+            cooling = _zone_cooling(by_device, zone, cooling_mode, _global_cool)
+            cooling_mode_key = _resolve_key(msgs, "zone_op_mode_cooling", n=zone)
+            hvac_modes = ["auto", "heat", "off"]
+            if cooling:
+                hvac_modes.insert(2, "cool")
 
             day_key = _resolve_key(msgs, "zone_day_temp", n=zone)
             cooling_key = _resolve_key(msgs, "zone_cooling_temp", n=zone)
             night_key = _resolve_key(msgs, "zone_night_temp", n=zone)
+            if not cooling:
+                # Without cooling a heat/cool range is meaningless: one target only.
+                cooling_key = None
+                night_key = None
 
             current_temp = (
                 _topic_config(prefix, device_id, room_key, room_field, writable=False)
@@ -824,6 +981,26 @@ def _analyze(
                 else None
             )
 
+            mode_cooling = (
+                _topic_config(
+                    prefix, device_id, cooling_mode_key, _infer_field(msgs[cooling_mode_key])
+                )
+                if cooling_mode_key
+                else None
+            )
+            cooling_start_key = _resolve_key(msgs, "zone_cooling_start", n=zone)
+            cooling_end_key = _resolve_key(msgs, "zone_cooling_end", n=zone)
+            cooling_start = (
+                _date_topic_config(prefix, device_id, cooling_start_key, msgs[cooling_start_key])
+                if cooling_start_key
+                else None
+            )
+            cooling_end = (
+                _date_topic_config(prefix, device_id, cooling_end_key, msgs[cooling_end_key])
+                if cooling_end_key
+                else None
+            )
+
             entities.append(
                 DiscoveredClimate(
                     device_id=device_id,
@@ -846,6 +1023,10 @@ def _analyze(
                     has_quick_veto=has_quick_veto,
                     run_data_status=run_data_status_cfg,
                     hc_status=hc_status_cfg,
+                    mode_cooling=mode_cooling,
+                    cooling_start=cooling_start,
+                    cooling_end=cooling_end,
+                    cooling=cooling,
                     device_key=f"{device_id}_zone{zone}",
                     device_name=f"{display_name} Zone {zone}",
                     parent_key=prefix,
@@ -855,6 +1036,33 @@ def _analyze(
                     hw_version=_hw,
                 )
             )
+
+            # --- Zone room humidity (z1RoomHumidity is lower-case in older sets) ---
+            hum_key = _resolve_key(msgs, "zone_room_humidity", n=zone)
+            if hum_key:
+                hum_field = _infer_field(msgs[hum_key])
+                if _is_number(_get(msgs[hum_key], hum_field)):
+                    entities.append(
+                        DiscoveredSensor(
+                            device_id=device_id,
+                            key=f"{device_id}_zone{zone}_room_humidity",
+                            name="Room Humidity",
+                            topic=_topic_config(
+                                prefix, device_id, hum_key, hum_field, writable=False
+                            ),
+                            device_class="humidity",
+                            state_class="measurement",
+                            unit="%",
+                            unique_id_prefix="ebusd_zone",
+                            device_key=f"{device_id}_zone{zone}",
+                            device_name=f"{display_name} Zone {zone}",
+                            parent_key=prefix,
+                            manufacturer=_manufacturer,
+                            model=_model,
+                            sw_version=_sw,
+                            hw_version=_hw,
+                        )
+                    )
 
         # --- Auto-discovered sensors (pressure, energy, power, COP) ---
         _dev_label = DEVICE_TYPE_LABELS.get(device_id.lower(), device_id.upper())
@@ -866,6 +1074,12 @@ def _analyze(
                 continue
 
             key_suffix = pattern.key or pattern.topic_keys[0].lower()
+
+            # Only one outside-temperature entity, even if several devices publish it.
+            if key_suffix == "outside_temperature":
+                if _outdoor_found:
+                    continue
+                _outdoor_found = True
 
             # Route DHW-tagged sensors onto the Hot Water device when available.
             if pattern.device_role == "hwc" and _hwc_owner is not None:
@@ -894,5 +1108,33 @@ def _analyze(
                     hw_version=_hw,
                 )
             )
+
+    # Outside temperature may only be available as the passive eBUS broadcast.
+    if not _outdoor_found:
+        for _dev, _msgs in by_device.items():
+            if _dev.lower() != "broadcast":
+                continue
+            _key = next((k for k in _msgs if k.lower() == "outsidetemp"), None)
+            if _key is None:
+                continue
+            entities.append(
+                DiscoveredSensor(
+                    device_id=_dev,
+                    key=f"{prefix}_outside_temperature",
+                    name="Outside Temperature",
+                    topic=_topic_config(
+                        prefix, _dev, _key, _infer_field(_msgs[_key]), writable=False
+                    ),
+                    device_class="temperature",
+                    state_class="measurement",
+                    unit="°C",
+                    unique_id_prefix="ebusd_outdoor",
+                    device_key=prefix,
+                    device_name=display_name,
+                    parent_key=prefix,
+                    manufacturer=_mf or "",
+                )
+            )
+            break
 
     return entities

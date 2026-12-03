@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -72,6 +72,26 @@ async def async_setup_entry(
                     )
                     entities_by_key[key] = entity
                     new.append(entity)
+                for date_attr, name, suffix in (
+                    ("cooling_start", "Cooling Season Start", "cooling_start"),
+                    ("cooling_end", "Cooling Season End", "cooling_end"),
+                ):
+                    if getattr(e, date_attr) is None:
+                        continue
+                    key = f"{e.key}_{suffix}"
+                    if key in entities_by_key:
+                        hass.async_create_task(entities_by_key[key].async_update_config(e))
+                    else:
+                        entity = EbusdCoolingDateEntity(
+                            hass,
+                            coordinator,
+                            e,
+                            date_attr,
+                            name,
+                            suffix,
+                        )
+                        entities_by_key[key] = entity
+                        new.append(entity)
             elif isinstance(e, DiscoveredWaterHeater):
                 if e.holiday_start:
                     key = f"{e.key}_hwc_holiday_start"
@@ -272,6 +292,133 @@ class EbusdHolidayEntity(DateTimeEntity):
     async def async_set_value(self, value: datetime) -> None:
         date_str = value.strftime(_DATE_FMT)
         date_cfg = getattr(self._config, self._date_attr)
-        if date_cfg and date_cfg.write_topic:
-            _LOGGER.debug("MQTT publish: %s -> %s", date_cfg.write_topic, date_str)
-            await mqtt.async_publish(self.hass, date_cfg.write_topic, date_str)
+        if date_cfg is None or date_cfg.write_topic is None:
+            _LOGGER.warning(
+                "Cannot set %s for %s: no ebusd write topic. Check that ebusd is not "
+                "started with --readonly and that the loaded CSV definitions contain a "
+                "writable message (ebusctl find -w).",
+                self._attr_name,
+                self.entity_id,
+            )
+            return
+        _LOGGER.debug("MQTT publish: %s -> %s", date_cfg.write_topic, date_str)
+        await mqtt.async_publish(self.hass, date_cfg.write_topic, date_str)
+
+
+class EbusdCoolingDateEntity(DateTimeEntity):
+    """Cooling season start/end date (CoolingStartDate / CoolingEndDate)."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: EbusdCoordinator,
+        config: DiscoveredClimate,
+        date_attr: str,
+        name_suffix: str,
+        unique_id_suffix: str,
+    ) -> None:
+        self.hass = hass
+        self._coordinator = coordinator
+        self._config = config
+        self._date_attr = date_attr
+        self._attr_name = name_suffix
+        self._attr_unique_id = f"ebusd_{unique_id_suffix}_{config.key}"
+        self._attr_device_info = build_device_info(config)
+        self._attr_native_value: datetime | None = None
+        self._unsubscribe: list[Any] = []
+
+    async def async_added_to_hass(self) -> None:
+        cfg = getattr(self._config, self._date_attr)
+        if cfg:
+            await self._subscribe(cfg)
+            value = self._coordinator.get_current_value(cfg)
+            if value is not None:
+                self._handle_value(value)
+
+    async def async_update_config(self, config: DiscoveredClimate) -> None:
+        old_cfg = getattr(self._config, self._date_attr)
+        new_cfg = getattr(config, self._date_attr)
+        if new_cfg and not old_cfg:
+            await self._subscribe(new_cfg)
+            value = self._coordinator.get_current_value(new_cfg)
+            if value is not None:
+                self._handle_value(value)
+        self._config = config
+        self.async_write_ha_state()
+
+    async def async_will_remove_from_hass(self) -> None:
+        for unsub in self._unsubscribe:
+            unsub()
+
+    async def _subscribe(self, topic_cfg: TopicConfig) -> None:
+        @callback
+        def _wrap(msg: mqtt.ReceiveMessage) -> None:
+            try:
+                payload = json.loads(msg.payload)
+            except json.JSONDecodeError, ValueError:
+                payload = msg.payload
+            self._handle_value(_get(payload, topic_cfg.field))
+            self.async_write_ha_state()
+
+        unsub = await mqtt.async_subscribe(self.hass, topic_cfg.read_topic, _wrap)
+        self._unsubscribe.append(unsub)
+
+    def _handle_value(self, value: Any) -> None:
+        parsed = self._parse_date(value)
+        self._attr_native_value = (
+            datetime.combine(parsed, datetime.min.time(), tzinfo=UTC) if parsed else None
+        )
+
+    @staticmethod
+    def _parse_date(value: Any) -> date | None:
+        if isinstance(value, dict):
+
+            def _unwrap(item: Any) -> Any:
+                return item.get("value") if isinstance(item, dict) else item
+
+            fields = {k.lower(): _unwrap(v) for k, v in value.items()}
+            try:
+                return date(
+                    int(fields["year"]) + (2000 if int(fields["year"]) < 100 else 0),
+                    int(fields["month"]),
+                    int(fields["day"]),
+                )
+            except KeyError, TypeError, ValueError:
+                return None
+        if isinstance(value, str):
+            text = value.strip()
+            for fmt in (_DATE_FMT, "%d.%m.%y"):
+                try:
+                    return datetime.strptime(text, fmt).date()
+                except ValueError:
+                    pass
+            parts = text.split(";")
+            if len(parts) == 3:
+                try:
+                    year = int(parts[2])
+                    return date(year + (2000 if year < 100 else 0), int(parts[1]), int(parts[0]))
+                except ValueError:
+                    pass
+        return None
+
+    async def async_set_value(self, value: datetime) -> None:
+        cfg = getattr(self._config, self._date_attr)
+        if cfg is None or cfg.write_topic is None:
+            _LOGGER.warning(
+                "Cannot set %s for %s: no ebusd write topic. Check ebusd --readonly "
+                "and the loaded CSV definitions.",
+                self._attr_name,
+                self.entity_id,
+            )
+            return
+        day = value.date()
+        if cfg.write_fields:
+            values = {"day": day.day, "month": day.month, "year": day.year % 100}
+            payload = json.dumps({name: values.get(name.lower(), 0) for name in cfg.write_fields})
+        else:
+            payload = f"{day.day};{day.month};{day.year % 100}"
+        _LOGGER.debug("MQTT publish: %s -> %s", cfg.write_topic, payload)
+        await mqtt.async_publish(self.hass, cfg.write_topic, payload)

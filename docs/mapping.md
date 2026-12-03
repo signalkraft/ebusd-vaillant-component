@@ -18,10 +18,11 @@ dot-notation fields, typically `value.value`.
 
 ## HVAC mode translation
 
-The component translates between ebusd operating mode values and Home
-Assistant HVAC modes:
+Heating and cooling use separate ebusd topics. The heating mode comes from
+`Z{n}OpMode` (or `z{n}OpModeHeating`), the cooling mode from
+`Z{n}OpModeCooling`:
 
-| ebusd value | HA HVAC mode |
+| ebusd heating value | HA HVAC mode |
 |---|---|
 | `auto` | `auto` |
 | `day` | `heat` |
@@ -30,9 +31,27 @@ Assistant HVAC modes:
 | `cool` | `cool` |
 | `off` | `off` |
 
+| ebusd cooling value | Meaning | HA HVAC mode |
+|---|---|---|
+| `day` | Manual cooling | `cool` |
+| `auto` | Scheduled cooling | `auto` |
+| `off` | Cooling off | `off` |
+
+Selecting **Heat** writes `day` to the heating topic. Selecting **Cool** writes
+`day` to `Z{n}OpModeCooling`; **Auto** and **Off** write the same value to both
+topics when they exist. Systems without a cooling topic do not offer `cool`.
+
 For water heaters, the raw ebusd operation mode values (`auto`, `day`, `off`)
 are passed through directly.  When `HwcSFMode` is available, an additional
 `boost` mode is added to the operation list.
+
+## Supported device names
+
+Entity discovery works for any circuit that publishes the expected messages.
+At startup the integration primes a list of common circuit names, including
+`ctlv2`, `ctlv3`, `hmu`, `hmux0`, `hmu0`, `bai`, `bai00`, `700`, `720`,
+`vr_70`, `vr_71`, `vwz` and `vwzio`. Additional circuit names are primed
+automatically as soon as ebusd publishes any message for them.
 
 ## Preset modes
 
@@ -56,17 +75,39 @@ Climate entities are created for each heating zone that has both a
 
 | MQTT message | Field | Access | HA control / attribute |
 |---|---|---|---|
-| `Z{n}OpMode` | `value.value` | read/write | HVAC mode |
+| `Z{n}OpMode` | `value.value` | read/write | HVAC mode (heating) |
+| `Z{n}OpModeCooling` | `value.value` | read/write | HVAC mode `cool` (manual cooling) |
 | `Z{n}RoomTemp` | `value.value` | read | Current temperature |
+| `Z{n}RoomHumidity` / `z{n}RoomHumidity` | `value.value` | read | Room humidity sensor |
 | `Z{n}DayTemp` | `value.value` | read/write | Target temperature (or low in range mode) |
 | `Z{n}NightTemp` | `value.value` | read/write | Target temperature low |
 | `Z{n}CoolingTemp` | `value.value` | read/write | Target temperature high |
+| `CoolingStartDate` | `day`/`month`/`year` | read/write | Cooling season start |
+| `CoolingEndDate` | `day`/`month`/`year` | read/write | Cooling season end |
 | `Z{n}HolidayStartPeriod` | `value.value` | read/write | Preset "away" start |
 | `Z{n}HolidayEndPeriod` | `value.value` | read/write | Preset "away" end |
 | `Z{n}QuickVetoTemp` | `value.value` | read/write | Boost target temperature |
 | `Z{n}QuickVetoDuration` | `value.value` | read/write | Boost duration (hours); write `0` to cancel |
 | `Z{n}QuickVetoEndDate` | `value.value` | read/write | Boost end date; write `01.01.2015` to cancel |
 | `Z{n}QuickVetoEndTime` | `value.value` | read/write | Boost end time; write `00:00:00` to cancel |
+
+### Cooling
+
+Cooling is offered for a zone when the system reports it (`Hc{n}CoolingEnabled`,
+`ActiveCoolingEnabled`, a positive `YieldCooling`, `SetMode.releasecooling` or a
+`cool_*` status code). The option `cooling` can force it on or off. Without
+cooling, a zone exposes a single target temperature and no `cool` HVAC mode.
+
+The controller's **manual cooling for several days** feature is exposed with:
+
+| Service | Effect |
+|---|---|
+| `ebusd_vaillant.set_cooling_for_days` | Writes today as `CoolingStartDate` and today + duration as `CoolingEndDate`, then selects manual cooling (`Z{n}OpModeCooling = day`) |
+| `ebusd_vaillant.cancel_cooling_for_days` | Writes past dates (`1;1;19`) and `Z{n}OpModeCooling = off` |
+
+`CoolingStartDate` / `CoolingEndDate` are also available as date entities. When
+ebusd publishes them as structured messages, writes use a JSON object with
+`day`, `month` and `year` (two-digit year).
 
 ### Temperature control strategies
 

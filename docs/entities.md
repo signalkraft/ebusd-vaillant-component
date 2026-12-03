@@ -17,3 +17,20 @@ Entities provided by the ebusd Vaillant integration.
 | `EbusdHwcBoostSwitch` | Switch to toggle hot water boost mode (load) on a water heater circuit. | `switch` | `--` |
 | `EbusdQuickVetoEndEntity` | Datetime entity showing when the quick veto expires on a heating zone. | `datetime` | `--` |
 | `EbusdHolidayEntity` | Datetime entity for holiday start/end dates on a heating zone or hot water circuit. | `datetime` | `--` |
+| `EbusdCoolingDateEntity` | Date entity for the cooling season start/end (`CoolingStartDate` / `CoolingEndDate`). | `datetime` | `--` |
+
+## Auto-discovered sensors
+
+The integration also creates sensors when the corresponding ebusd topic is
+present. Temperatures, humidity, pressure, power and energy sensors use the
+matching Home Assistant device class and are grouped on the device that
+publishes them.
+
+| Sensor | MQTT topic | Unit |
+|---|---|---|
+| Outside Temperature | `DisplayedOutsideTemp` (fallback `OutsideTemp`) | °C |
+| Outside Temperature Average | `OutsideTempAvg` | °C |
+| Room Humidity | `Z{n}RoomHumidity` / `z{n}RoomHumidity` | % |
+| Maximum Room Humidity | `MaxRoomHumidity` | % |
+| Water Pressure | `WaterPressure` / `DisplaySystemPressure` | bar |
+| Electrical power, energy and COP | `PowerConsumptionHmu`, `Yield*`, `Cop*`, ... | kW / kWh / -- |

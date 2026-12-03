@@ -13,18 +13,25 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
+    _DISCOVERY_TOPICS_COOLING,
     _DISCOVERY_TOPICS_HC,
     _DISCOVERY_TOPICS_HWC,
     _DISCOVERY_TOPICS_PRESSURE,
+    _DISCOVERY_TOPICS_SENSORS,
     _DISCOVERY_TOPICS_ZONE,
+    _DISCOVERY_TOPICS_ZONE_COOLING,
+    _DISCOVERY_TOPICS_ZONE_SENSORS,
+    CONF_COOLING,
     CONF_MAX_ZONES,
     CONF_PRIME_VALUES,
     CONF_ZONES_WITH_TEMP_ONLY,
+    DEFAULT_COOLING,
     DEFAULT_MANUFACTURER,
     DEFAULT_MAX_ZONES,
     DEFAULT_PRIME_VALUES,
     DEFAULT_ZONES_WITH_TEMP_ONLY,
     DISCOVERY_DEVICE_NAMES,
+    META_DEVICE_NAMES,
 )
 from .discovery import (
     DiscoveredClimate,
@@ -55,6 +62,10 @@ def _entity_sig(e: DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor)
             e.holiday_end_time is not None,
             e.run_data_status is not None,
             e.hc_status is not None,
+            e.mode_cooling is not None,
+            e.cooling_start is not None,
+            e.cooling_end is not None,
+            e.cooling,
         )
     if isinstance(e, DiscoveredWaterHeater):
         return (
@@ -87,6 +98,7 @@ class EbusdCoordinator:
         self._unsub: Callable | None = None
         self._bg_tasks: list[Task] = []
         self._stopping: bool = False
+        self._primed_devices: set[str] = set()
 
     async def async_start(self) -> None:
         self._unsub = await mqtt.async_subscribe(
@@ -96,6 +108,43 @@ class EbusdCoordinator:
         if self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
             self._schedule_task(self._discovery_prime(), "ebusd discovery prime")
 
+    def _discovery_topics(self, device: str, max_zones: int) -> list[str]:
+        """Return the minimal discovery topics for one ebusd device."""
+        return [
+            *[f"{self._prefix}/{device}/{t}" for t in _DISCOVERY_TOPICS_HWC],
+            *[f"{self._prefix}/{device}/{t}" for t in _DISCOVERY_TOPICS_PRESSURE],
+            *[f"{self._prefix}/{device}/{t}" for t in _DISCOVERY_TOPICS_SENSORS],
+            *[
+                f"{self._prefix}/{device}/{t.format(n=z)}"
+                for z in range(1, max_zones + 1)
+                for t in _DISCOVERY_TOPICS_ZONE
+            ],
+            *[
+                f"{self._prefix}/{device}/{t.format(n=z)}"
+                for z in range(1, max_zones + 1)
+                for t in _DISCOVERY_TOPICS_ZONE_SENSORS
+            ],
+            *[
+                f"{self._prefix}/{device}/{t.format(n=z)}"
+                for z in range(1, max_zones + 1)
+                for t in _DISCOVERY_TOPICS_ZONE_COOLING
+            ],
+            *[f"{self._prefix}/{device}/{t}" for t in _DISCOVERY_TOPICS_COOLING],
+            *[
+                f"{self._prefix}/{device}/{t.format(n=hc)}"
+                for hc in range(1, max_zones + 1)
+                for t in _DISCOVERY_TOPICS_HC
+            ],
+        ]
+
+    async def _prime_device(self, device: str) -> None:
+        """Prime one device, used when ebusd publishes under an unexpected name."""
+        max_zones = self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES)
+        for topic in self._discovery_topics(device, max_zones):
+            if self._stopping:
+                return
+            await mqtt.async_publish(self._hass, topic + "/get", "?1")
+
     async def _discovery_prime(self) -> None:
         """Publish ?1 to minimal discovery topics for common device names.
 
@@ -104,30 +153,10 @@ class EbusdCoordinator:
         Once entities are discovered, _prime_values() handles the full set.
         """
         max_zones = self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES)
-        topics: list[str] = [
-            *[
-                self._prefix + "/" + dev + "/" + t
-                for dev in DISCOVERY_DEVICE_NAMES
-                for t in _DISCOVERY_TOPICS_HWC
-            ],
-            *[
-                self._prefix + "/" + dev + "/" + t
-                for dev in DISCOVERY_DEVICE_NAMES
-                for t in _DISCOVERY_TOPICS_PRESSURE
-            ],
-            *[
-                self._prefix + "/" + dev + "/" + t.format(n=z)
-                for dev in DISCOVERY_DEVICE_NAMES
-                for z in range(1, max_zones + 1)
-                for t in _DISCOVERY_TOPICS_ZONE
-            ],
-            *[
-                self._prefix + "/" + dev + "/" + t.format(n=hc)
-                for dev in DISCOVERY_DEVICE_NAMES
-                for hc in range(1, max_zones + 1)
-                for t in _DISCOVERY_TOPICS_HC
-            ],
-        ]
+        topics: list[str] = []
+        for dev in DISCOVERY_DEVICE_NAMES:
+            self._primed_devices.add(dev)
+            topics.extend(self._discovery_topics(dev, max_zones))
         _LOGGER.info("Priming discovery: sending %d get requests", len(topics))
         for topic in topics:
             if self._stopping:
@@ -176,6 +205,7 @@ class EbusdCoordinator:
             zones_with_temp_only=self._entry.options.get(
                 CONF_ZONES_WITH_TEMP_ONLY, DEFAULT_ZONES_WITH_TEMP_ONLY
             ),
+            cooling_mode=self._entry.options.get(CONF_COOLING, DEFAULT_COOLING),
         )
         if entities:
             listener(entities)
@@ -229,6 +259,9 @@ class EbusdCoordinator:
                     entity.quick_veto_end_time,
                     entity.run_data_status,
                     entity.hc_status,
+                    entity.mode_cooling,
+                    entity.cooling_start,
+                    entity.cooling_end,
                 ]
             for cfg in topic_attrs:
                 if cfg is not None:
@@ -251,8 +284,14 @@ class EbusdCoordinator:
         if len(parts) < 3:
             return
         device, msg_name = parts[1], parts[2]
-        if device in ("global", "Broadcast") or msg.topic.endswith("/get"):
+        if msg.topic.endswith(("/get", "/set")) or device.lower() == "global":
             return
+
+        # ebusd may use a circuit name we did not anticipate (e.g. "700").
+        # Prime that device once as soon as anything appears for it.
+        if device not in self._primed_devices and device.lower() not in META_DEVICE_NAMES:
+            self._primed_devices.add(device)
+            self._schedule_task(self._prime_device(device), f"ebusd prime {device}")
 
         try:
             payload = json.loads(msg.payload)
@@ -272,6 +311,7 @@ class EbusdCoordinator:
             zones_with_temp_only=self._entry.options.get(
                 CONF_ZONES_WITH_TEMP_ONLY, DEFAULT_ZONES_WITH_TEMP_ONLY
             ),
+            cooling_mode=self._entry.options.get(CONF_COOLING, DEFAULT_COOLING),
         )
         new_sigs = frozenset(_entity_sig(e) for e in entities)
         if new_sigs == self._known_entity_sigs:

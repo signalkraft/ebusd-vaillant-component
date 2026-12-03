@@ -121,7 +121,8 @@ def test_resolve_key_alias_opmode_heating():
 
 def test_resolve_key_alias_opmode_cooling():
     msgs = {"z1OpModeCooling": {"opmode2": {"value": "off"}}}
-    assert _resolve_key(msgs, "zone_op_mode", n=1) == "z1OpModeCooling"
+    assert _resolve_key(msgs, "zone_op_mode_cooling", n=1) == "z1OpModeCooling"
+    assert _resolve_key(msgs, "zone_op_mode", n=1) is None
 
 
 def test_resolve_key_alias_night_temp():
@@ -1210,3 +1211,138 @@ def test_sensor_short_name_no_display_prefix():
     )
     assert ps.name == "Water Pressure"
     assert cop.name == "COP Heating"
+
+
+# ---------------------------------------------------------------------------
+# Outside temperature and room humidity (#14)
+# ---------------------------------------------------------------------------
+
+
+def _reech_out():
+    return load_data_file(DATA_DIR / "reech_out.yml")
+
+
+def test_outside_temperature_prefers_displayed_value():
+    prefix, by_device = _reech_out()
+    entities = _analyze(by_device, prefix)
+    sensor = next(
+        e
+        for e in entities
+        if isinstance(e, DiscoveredSensor) and e.key.endswith("outside_temperature")
+    )
+    assert sensor.name == "Outside Temperature"
+    assert sensor.topic.read_topic == "ebusd/ctlv2/DisplayedOutsideTemp"
+    assert sensor.unit == "°C"
+    assert sensor.device_class == "temperature"
+
+
+def test_outside_temperature_average_and_max_humidity():
+    prefix, by_device = _reech_out()
+    entities = _analyze(by_device, prefix)
+    avg = next(
+        e
+        for e in entities
+        if isinstance(e, DiscoveredSensor) and e.key.endswith("outside_temperature_average")
+    )
+    assert avg.topic.read_topic == "ebusd/ctlv2/OutsideTempAvg"
+
+    prefix, by_device = load_data_file(DATA_DIR / "heating.yml")
+    entities = _analyze(by_device, prefix)
+    max_hum = next(
+        e
+        for e in entities
+        if isinstance(e, DiscoveredSensor) and e.key.endswith("max_room_humidity")
+    )
+    assert max_hum.unit == "%"
+    assert max_hum.device_class == "humidity"
+
+
+def test_zone_room_humidity_on_zone_device():
+    """Lower-case z1RoomHumidity is discovered and grouped with the zone."""
+    prefix, by_device = load_data_file(DATA_DIR / "heating.yml")
+    by_device["ctlv2"]["z1RoomHumidity"] = {"0": {"name": "", "value": 42}}
+    entities = _analyze(by_device, prefix)
+    sensor = next(
+        e
+        for e in entities
+        if isinstance(e, DiscoveredSensor) and e.key.endswith("zone1_room_humidity")
+    )
+    assert sensor.topic.read_topic == "ebusd/ctlv2/z1RoomHumidity"
+    assert sensor.device_key == "ctlv2_zone1"
+    assert sensor.device_class == "humidity"
+    assert sensor.unit == "%"
+
+
+# ---------------------------------------------------------------------------
+# Controller named "700" (#16)
+# ---------------------------------------------------------------------------
+
+
+def test_controller_named_700_is_discovered():
+    by_device = {
+        "700": {
+            "Z1OpMode": {"value": {"value": "auto"}},
+            "Z1RoomTemp": {"value": {"value": 21.0}},
+            "Z1DayTemp": {"value": {"value": 21}},
+            "HwcOpMode": {"value": {"value": "auto"}},
+            "HwcTempDesired": {"value": {"value": 55}},
+            "WaterPressure": {"value": {"value": 1.5}},
+        }
+    }
+    entities = _analyze(by_device, "ebusd")
+    assert any(isinstance(e, DiscoveredClimate) for e in entities)
+    assert any(isinstance(e, DiscoveredWaterHeater) for e in entities)
+    pressure = next(
+        e for e in entities if isinstance(e, DiscoveredSensor) and e.device_class == "pressure"
+    )
+    assert pressure.device_name == "Vaillant Controller"
+
+
+# ---------------------------------------------------------------------------
+# Cooling (#13)
+# ---------------------------------------------------------------------------
+
+
+def _cooling_by_device():
+    return {
+        "ctlv3": {
+            "Z1OpMode": {"value": {"value": "auto"}},
+            "Z1RoomTemp": {"value": {"value": 24.0}},
+            "Z1DayTemp": {"value": {"value": 21}},
+            "Z1NightTemp": {"value": {"value": 18}},
+            "Z1CoolingTemp": {"value": {"value": 23}},
+            "Z1OpModeCooling": {"value": {"value": "off"}},
+            "CoolingStartDate": {
+                "day": {"value": 8},
+                "month": {"value": 9},
+                "year": {"value": 26},
+            },
+            "CoolingEndDate": {
+                "day": {"value": 10},
+                "month": {"value": 9},
+                "year": {"value": 26},
+            },
+        }
+    }
+
+
+def test_cooling_topics_discovered():
+    entities = _analyze(_cooling_by_device(), "ebusd")
+    climate = next(e for e in entities if isinstance(e, DiscoveredClimate))
+    assert "cool" in climate.hvac_modes
+    assert climate.mode_cooling is not None
+    assert climate.mode_cooling.read_topic == "ebusd/ctlv3/Z1OpModeCooling"
+    assert climate.cooling_start is not None
+    assert climate.cooling_start.field == ""
+    assert climate.cooling_start.write_fields == ("day", "month", "year")
+    assert climate.cooling is True
+
+
+def test_cooling_can_be_disabled_and_yields_single_target():
+    entities = _analyze(_cooling_by_device(), "ebusd", cooling_mode="disabled")
+    climate = next(e for e in entities if isinstance(e, DiscoveredClimate))
+    assert "cool" not in climate.hvac_modes
+    assert climate.cooling is False
+    assert climate.target_temperature is not None
+    assert climate.target_temperature_high is None
+    assert climate.target_temperature_low is None

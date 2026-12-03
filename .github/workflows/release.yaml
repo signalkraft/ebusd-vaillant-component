@@ -5,11 +5,21 @@ on:
         tags:
             - "v*.*.*"
 
+permissions:
+    contents: write
+
 jobs:
     release:
         runs-on: ubuntu-latest
         steps:
             -   uses: actions/checkout@v6
+            -   name: Verify tag matches manifest version
+                run: |
+                    version="$(python -c 'import json; print(json.load(open("custom_components/ebusd_vaillant/manifest.json"))["version"])')"
+                    test "v${version}" = "${GITHUB_REF_NAME}" || {
+                      echo "Tag ${GITHUB_REF_NAME} does not match manifest version ${version}"
+                      exit 1
+                    }
             -   name: Archive Release
                 uses: thedoctor0/zip-release@0.7.5
                 with:

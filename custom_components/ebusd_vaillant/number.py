@@ -102,5 +102,13 @@ class EbusdCoolTempLimitEntity(NumberEntity):
             pass
 
     async def async_set_native_value(self, value: float) -> None:
-        if self._config.cool_temp.write_topic:
-            await mqtt.async_publish(self.hass, self._config.cool_temp.write_topic, str(value))
+        if self._config.cool_temp.write_topic is None:
+            _LOGGER.warning(
+                "Cannot set %s for %s: no ebusd write topic. Check that ebusd is not "
+                "started with --readonly and that the loaded CSV definitions contain a "
+                "writable message (ebusctl find -w).",
+                self._attr_name,
+                self.entity_id,
+            )
+            return
+        await mqtt.async_publish(self.hass, self._config.cool_temp.write_topic, str(value))
