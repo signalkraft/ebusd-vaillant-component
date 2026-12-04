@@ -627,6 +627,10 @@ def discovery_candidate_topics(max_zones: int) -> list[str]:
         names.update(dict.fromkeys(sensor.topic_keys))
     for patterns in _ROLE_PATTERNS.values():
         for pattern in patterns:
+            if "{day}" in pattern:
+                # Time program slots: the Timeframes message is enough to
+                # discover the program, its slots are primed afterwards.
+                continue
             if "{n}" in pattern:
                 names.update(dict.fromkeys(pattern.format(n=n) for n in range(1, max_zones + 1)))
             else:

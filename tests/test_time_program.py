@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
     async_fire_time_changed,
@@ -381,8 +381,10 @@ async def test_sensor_follows_slot_changes(hass, setup_entry, freezer):
 async def test_timer_topics_are_primed(hass, setup_entry, mqtt_client_mock):
     await _fire(hass, _zone_messages())
     await hass.async_block_till_done(wait_background_tasks=True)
-    published = {c.args[0]: c.args[1] for c in mqtt_client_mock.publish.call_args_list}
-    assert published.get(f"{PREFIX}/{DEVICE}/Z1Timer_Timeframes/get") == "?1"
+    calls = [(c.args[0], c.args[1]) for c in mqtt_client_mock.publish.call_args_list]
+    published = {topic for topic, _ in calls}
+    # discovery also sends a plain read (""), the poll priority must be set too
+    assert (f"{PREFIX}/{DEVICE}/Z1Timer_Timeframes/get", "?1") in calls
     for day in DAYS:
         for slot in range(3):
             assert f"{PREFIX}/{DEVICE}/Z1Timer_{day}{slot}/get" in published
