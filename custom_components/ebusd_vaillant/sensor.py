@@ -8,13 +8,21 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import EbusdCoordinator
-from .device import build_device_info
-from .discovery import DiscoveredSensor, _get
+from .device import build_device_info, move_time_program_entities
+from .discovery import DiscoveredSensor, DiscoveredTimeProgram, _get
+from .time_program import build_schedule, next_change, slot_at
+from .time_program_editor import get_editor
+
+TIME_PROGRAM_STATES = ["active", "inactive"]
+# Wait this long after the last timer message before recomputing the schedule
+REFRESH_DELAY_SECONDS = 1
 
 
 async def async_setup_entry(
@@ -31,6 +39,13 @@ async def async_setup_entry(
             if isinstance(e, DiscoveredSensor) and e.key not in seen:
                 seen.add(e.key)
                 new.append(EbusdSensor(hass, e))
+            elif isinstance(e, DiscoveredTimeProgram):
+                if e.key not in seen:
+                    seen.add(e.key)
+                    new.append(EbusdTimeProgramSensor(hass, coordinator, e))
+                else:
+                    # device assignment may have changed since the first pass
+                    move_time_program_entities(hass, entry, e)
         if new:
             async_add_entities(new)
 
@@ -85,3 +100,89 @@ class EbusdSensor(_EbusdNumericSensor):
         self._attr_state_class = SensorStateClass(config.state_class)
         self._attr_native_unit_of_measurement = config.unit
         self._attr_device_info = build_device_info(config)
+
+
+class EbusdTimeProgramSensor(SensorEntity):
+    """Read-only weekly time program (schedule) of a zone, hot water or circulation."""
+
+    # State is "active" while the current time lies inside a time slot.  Attributes:
+    # schedule (full week), slot_start / slot_end / slot_temperature, next_change.
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = TIME_PROGRAM_STATES
+    _attr_translation_key = "ebusd_time_program"
+    # The weekly schedule only changes when it is edited; keep it out of the
+    # recorder, which would otherwise store it again on every state change.
+    _unrecorded_attributes = frozenset({"schedule"})
+
+    def __init__(
+        self, hass: HomeAssistant, coordinator: EbusdCoordinator, config: DiscoveredTimeProgram
+    ) -> None:
+        self.hass = hass
+        self._config = config
+        self._editor = get_editor(hass, coordinator, config)
+        self._attr_name = config.name
+        self._attr_unique_id = f"ebusd_time_program_{config.key}"
+        self._attr_device_info = build_device_info(config)
+        self._unsub_timer: CALLBACK_TYPE | None = None
+        self._unsub_refresh: CALLBACK_TYPE | None = None
+        self._attr_native_value: str | None = None
+        self._attr_extra_state_attributes: dict[str, Any] = {}
+
+    async def async_added_to_hass(self) -> None:
+        await self._editor.async_acquire()
+        self.async_on_remove(self._editor.release)
+        self.async_on_remove(self._editor.add_bus_listener(self._schedule_refresh))
+        if self._editor.bus_received:
+            self._refresh()
+
+    @callback
+    def _schedule_refresh(self) -> None:
+        """Bundle the burst of timer messages (1 + 21 per program) into one update."""
+        if self._unsub_refresh is None:
+            self._unsub_refresh = async_call_later(
+                self.hass, REFRESH_DELAY_SECONDS, self._delayed_refresh
+            )
+
+    @callback
+    def _delayed_refresh(self, _now: Any) -> None:
+        self._unsub_refresh = None
+        self._refresh()
+
+    @callback
+    def _refresh(self, _now: Any = None) -> None:
+        """Recompute state + attributes and schedule the next re-evaluation."""
+        if self._unsub_timer:
+            self._unsub_timer()
+            self._unsub_timer = None
+        if not self._editor.bus_received:
+            return
+        schedule = build_schedule(
+            self._editor.bus_counts, self._editor.bus_payloads, self._config.has_temperature
+        )
+        now = dt_util.now()
+        current = slot_at(schedule, now)
+        change = next_change(schedule, now)
+        self._attr_native_value = "active" if current else "inactive"
+        attrs: dict[str, Any] = {
+            "program": self._config.program,
+            "schedule": schedule,
+            "slot_start": current["start"] if current else None,
+            "slot_end": current["end"] if current else None,
+            "next_change": change.isoformat() if change else None,
+        }
+        if self._config.has_temperature:
+            attrs["slot_temperature"] = current.get("temperature") if current else None
+        self._attr_extra_state_attributes = attrs
+        if change is not None:
+            self._unsub_timer = async_track_point_in_time(self.hass, self._refresh, change)
+        if self.hass is not None and self.entity_id:
+            self.async_write_ha_state()
+
+    async def async_will_remove_from_hass(self) -> None:
+        for unsub in (self._unsub_timer, self._unsub_refresh):
+            if unsub:
+                unsub()
+        self._unsub_timer = self._unsub_refresh = None

@@ -6,7 +6,7 @@ import json
 import logging
 from asyncio import Task
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
@@ -38,6 +38,7 @@ from .discovery import (
     DiscoveredCoolTempLimit,
     DiscoveredFlowTempRange,
     DiscoveredSensor,
+    DiscoveredTimeProgram,
     DiscoveredWaterHeater,
     TopicConfig,
     _analyze,
@@ -46,12 +47,22 @@ from .discovery import (
     discovery_candidate_topics,
 )
 
+if TYPE_CHECKING:
+    from .time_program_editor import TimeProgramEditor
+
 _LOGGER = logging.getLogger(__name__)
 
-DiscoveredEntity = DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor
+DiscoveredEntity = (
+    DiscoveredClimate
+    | DiscoveredWaterHeater
+    | DiscoveredSensor
+    | DiscoveredFlowTempRange
+    | DiscoveredCoolTempLimit
+    | DiscoveredTimeProgram
+)
 
 
-def _entity_sig(e: DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor) -> tuple:
+def _entity_sig(e: DiscoveredEntity) -> tuple:
     """Return a signature tuple that changes when an entity gains new topic configuration."""
     if isinstance(e, DiscoveredClimate):
         return (
@@ -77,6 +88,8 @@ def _entity_sig(e: DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor)
             e.holiday_end_time is not None,
             e.sf_mode is not None,
         )
+    if isinstance(e, DiscoveredTimeProgram):
+        return (e.key, e.name, e.timeframes.read_topic, e.device_key)
     return (e.name,)
 
 
@@ -101,6 +114,8 @@ class EbusdCoordinator:
         self._stopping: bool = False
         self._primed_devices: set[str] = set()
         self._candidates_read_devices: set[str] = set()
+        # Time program key -> editor, shared by its sensor/select/number/time entities
+        self.time_program_editors: dict[str, TimeProgramEditor] = {}
 
     async def async_start(self) -> None:
         self._unsub = await mqtt.async_subscribe(
@@ -235,6 +250,11 @@ class EbusdCoordinator:
         for entity in entities:
             if isinstance(entity, DiscoveredSensor):
                 topics.add(entity.topic.read_topic)
+                continue
+            if isinstance(entity, DiscoveredTimeProgram):
+                topics.add(entity.timeframes.read_topic)
+                for day_slots in entity.slots.values():
+                    topics.update(cfg.read_topic for cfg in day_slots)
                 continue
             if isinstance(entity, DiscoveredWaterHeater):
                 topic_attrs = [
