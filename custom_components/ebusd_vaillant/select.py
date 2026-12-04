@@ -24,7 +24,7 @@ async def async_setup_entry(
         for e in entities:
             if editable(e) and e.key not in seen:
                 seen.add(e.key)
-                new.append(EbusdTimeProgramDaySelect(hass, e))
+                new.append(EbusdTimeProgramDaySelect(hass, coordinator, e))
         if new:
             async_add_entities(new)
 

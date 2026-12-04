@@ -13,16 +13,33 @@ ebusd message layout (ctlv2, ``15.ctlv2.csv``):
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
 from .discovery import TIMER_DAYS, payload_values
 
 DAY_KEYS: tuple[str, ...] = tuple(d.lower() for d in TIMER_DAYS)
-_MINUTES_PER_DAY = 24 * 60
+DAY_INDEX: dict[str, int] = {day: i for i, day in enumerate(DAY_KEYS)}
+MINUTES_PER_DAY = 24 * 60
 
 Slot = dict[str, Any]  # {"start": "07:00", "end": "20:30", "temperature": 21.0}
 Schedule = dict[str, list[Slot]]
+# day -> [(start minute, end minute, slot), ...]
+_Ranges = dict[str, list[tuple[int, int, Slot]]]
+
+
+def decode_payload(payload: Any) -> Any:
+    """Decode a JSON MQTT payload; return it unchanged if it is not JSON."""
+    try:
+        return json.loads(payload)
+    except json.JSONDecodeError, ValueError, TypeError:
+        return payload
+
+
+def fmt_minutes(minutes: int) -> str:
+    """Minutes after midnight -> ``HH:MM`` (1440 -> ``24:00``)."""
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def _to_minutes(value: Any) -> int | None:
@@ -36,7 +53,7 @@ def _to_minutes(value: Any) -> int | None:
         minutes = int(hh) * 60 + int(mm)
     except ValueError:
         return None
-    if not 0 <= minutes <= _MINUTES_PER_DAY:
+    if not 0 <= minutes <= MINUTES_PER_DAY:
         return None
     return minutes
 
@@ -96,13 +113,25 @@ def build_schedule(
     return schedule
 
 
-def slot_at(schedule: Schedule, when: datetime) -> Slot | None:
-    """Return the slot active at *when*, or None."""
+def _ranges(schedule: Schedule) -> _Ranges:
+    """Pre-parse the slot times of *schedule* to minutes (parse_slot validated them)."""
+    return {
+        day: [(_to_minutes(s["start"]), _to_minutes(s["end"]), s) for s in slots]
+        for day, slots in schedule.items()
+    }
+
+
+def _slot_in(ranges: _Ranges, when: datetime) -> Slot | None:
     minute = when.hour * 60 + when.minute
-    for slot in schedule.get(DAY_KEYS[when.weekday()], []):
-        if _to_minutes(slot["start"]) <= minute < _to_minutes(slot["end"]):
+    for start, end, slot in ranges.get(DAY_KEYS[when.weekday()], []):
+        if start <= minute < end:
             return slot
     return None
+
+
+def slot_at(schedule: Schedule, when: datetime) -> Slot | None:
+    """Return the slot active at *when*, or None."""
+    return _slot_in(_ranges(schedule), when)
 
 
 def _state_key(slot: Slot | None) -> tuple:
@@ -116,17 +145,18 @@ def next_change(schedule: Schedule, now: datetime) -> datetime | None:
     both 21 °C) are treated as one continuous period.  Returns None when the
     schedule is constant for the whole week (empty or always on at one value).
     """
+    ranges = _ranges(schedule)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     boundaries: set[datetime] = set()
     for offset in range(8):
         day = DAY_KEYS[(now.weekday() + offset) % 7]
         base = midnight + timedelta(days=offset)
         boundaries.add(base)
-        for slot in schedule.get(day, []):
-            boundaries.add(base + timedelta(minutes=_to_minutes(slot["start"])))
-            boundaries.add(base + timedelta(minutes=_to_minutes(slot["end"])))
-    current = _state_key(slot_at(schedule, now))
+        for start, end, _slot in ranges.get(day, []):
+            boundaries.add(base + timedelta(minutes=start))
+            boundaries.add(base + timedelta(minutes=end))
+    current = _state_key(_slot_in(ranges, now))
     for boundary in sorted(b for b in boundaries if b > now):
-        if _state_key(slot_at(schedule, boundary)) != current:
+        if _state_key(_slot_in(ranges, boundary)) != current:
             return boundary
     return None

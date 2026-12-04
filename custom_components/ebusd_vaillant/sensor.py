@@ -8,18 +8,21 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_point_in_time
+from homeassistant.helpers.event import async_call_later, async_track_point_in_time
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import EbusdCoordinator
 from .device import build_device_info, move_time_program_entities
 from .discovery import DiscoveredSensor, DiscoveredTimeProgram, _get
-from .time_program import build_schedule, next_change, parse_slot_counts, slot_at
+from .time_program import build_schedule, next_change, slot_at
+from .time_program_editor import get_editor
 
 TIME_PROGRAM_STATES = ["active", "inactive"]
+# Wait this long after the last timer message before recomputing the schedule
+REFRESH_DELAY_SECONDS = 1
 
 
 async def async_setup_entry(
@@ -39,7 +42,7 @@ async def async_setup_entry(
             elif isinstance(e, DiscoveredTimeProgram):
                 if e.key not in seen:
                     seen.add(e.key)
-                    new.append(EbusdTimeProgramSensor(hass, e))
+                    new.append(EbusdTimeProgramSensor(hass, coordinator, e))
                 else:
                     # device assignment may have changed since the first pass
                     move_time_program_entities(hass, entry, e)
@@ -99,13 +102,6 @@ class EbusdSensor(_EbusdNumericSensor):
         self._attr_device_info = build_device_info(config)
 
 
-def _decode(payload: Any) -> Any:
-    try:
-        return json.loads(payload)
-    except json.JSONDecodeError, ValueError:
-        return payload
-
-
 class EbusdTimeProgramSensor(SensorEntity):
     """Read-only weekly time program (schedule) of a zone, hot water or circulation."""
 
@@ -117,53 +113,43 @@ class EbusdTimeProgramSensor(SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = TIME_PROGRAM_STATES
     _attr_translation_key = "ebusd_time_program"
+    # The weekly schedule only changes when it is edited; keep it out of the
+    # recorder, which would otherwise store it again on every state change.
+    _unrecorded_attributes = frozenset({"schedule"})
 
-    def __init__(self, hass: HomeAssistant, config: DiscoveredTimeProgram) -> None:
+    def __init__(
+        self, hass: HomeAssistant, coordinator: EbusdCoordinator, config: DiscoveredTimeProgram
+    ) -> None:
         self.hass = hass
         self._config = config
+        self._editor = get_editor(hass, coordinator, config)
         self._attr_name = config.name
         self._attr_unique_id = f"ebusd_time_program_{config.key}"
         self._attr_device_info = build_device_info(config)
-        self._counts: list[int] | None = None
-        self._slot_payloads: dict[str, list[Any]] = {
-            day: [None] * len(topics) for day, topics in config.slots.items()
-        }
-        self._received = False
-        self._unsubscribers: list[Any] = []
-        self._unsub_timer: Any = None
+        self._unsub_timer: CALLBACK_TYPE | None = None
+        self._unsub_refresh: CALLBACK_TYPE | None = None
         self._attr_native_value: str | None = None
         self._attr_extra_state_attributes: dict[str, Any] = {}
 
     async def async_added_to_hass(self) -> None:
-        @callback
-        def _on_timeframes(msg: mqtt.ReceiveMessage) -> None:
-            counts = parse_slot_counts(_decode(msg.payload))
-            if counts is not None:
-                self._counts = counts
-                self._received = True
-                self._refresh()
-
-        self._unsubscribers.append(
-            await mqtt.async_subscribe(
-                self.hass, self._config.timeframes.read_topic, _on_timeframes
-            )
-        )
-        for day, topics in self._config.slots.items():
-            for idx, topic in enumerate(topics):
-                self._unsubscribers.append(
-                    await mqtt.async_subscribe(
-                        self.hass, topic.read_topic, self._slot_handler(day, idx)
-                    )
-                )
-
-    def _slot_handler(self, day: str, idx: int):
-        @callback
-        def _handle(msg: mqtt.ReceiveMessage) -> None:
-            self._slot_payloads[day][idx] = _decode(msg.payload)
-            self._received = True
+        await self._editor.async_acquire()
+        self.async_on_remove(self._editor.release)
+        self.async_on_remove(self._editor.add_bus_listener(self._schedule_refresh))
+        if self._editor.bus_received:
             self._refresh()
 
-        return _handle
+    @callback
+    def _schedule_refresh(self) -> None:
+        """Bundle the burst of timer messages (1 + 21 per program) into one update."""
+        if self._unsub_refresh is None:
+            self._unsub_refresh = async_call_later(
+                self.hass, REFRESH_DELAY_SECONDS, self._delayed_refresh
+            )
+
+    @callback
+    def _delayed_refresh(self, _now: Any) -> None:
+        self._unsub_refresh = None
+        self._refresh()
 
     @callback
     def _refresh(self, _now: Any = None) -> None:
@@ -171,9 +157,11 @@ class EbusdTimeProgramSensor(SensorEntity):
         if self._unsub_timer:
             self._unsub_timer()
             self._unsub_timer = None
-        if not self._received:
+        if not self._editor.bus_received:
             return
-        schedule = build_schedule(self._counts, self._slot_payloads, self._config.has_temperature)
+        schedule = build_schedule(
+            self._editor.bus_counts, self._editor.bus_payloads, self._config.has_temperature
+        )
         now = dt_util.now()
         current = slot_at(schedule, now)
         change = next_change(schedule, now)
@@ -194,9 +182,7 @@ class EbusdTimeProgramSensor(SensorEntity):
             self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self) -> None:
-        for unsub in self._unsubscribers:
-            unsub()
-        self._unsubscribers.clear()
-        if self._unsub_timer:
-            self._unsub_timer()
-            self._unsub_timer = None
+        for unsub in (self._unsub_timer, self._unsub_refresh):
+            if unsub:
+                unsub()
+        self._unsub_timer = self._unsub_refresh = None

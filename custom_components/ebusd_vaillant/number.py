@@ -36,10 +36,11 @@ async def async_setup_entry(
         for e in entities:
             if editable(e) and e.key not in time_program_keys:
                 time_program_keys.add(e.key)
-                new.append(EbusdTimeProgramSlotCount(hass, e))
+                new.append(EbusdTimeProgramSlotCount(hass, coordinator, e))
                 if e.program == "heating":
                     new.extend(
-                        EbusdTimeProgramSlotTemp(hass, e, idx) for idx in range(TIMER_SLOTS_PER_DAY)
+                        EbusdTimeProgramSlotTemp(hass, coordinator, e, idx)
+                        for idx in range(TIMER_SLOTS_PER_DAY)
                     )
             elif isinstance(e, DiscoveredCoolTempLimit):
                 if e.key not in cool_temp_by_key:

@@ -6,7 +6,7 @@ import json
 import logging
 from asyncio import Task
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
@@ -46,6 +46,9 @@ from .discovery import (
     discover_manufacturer,
     discovery_candidate_topics,
 )
+
+if TYPE_CHECKING:
+    from .time_program_editor import TimeProgramEditor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -111,6 +114,8 @@ class EbusdCoordinator:
         self._stopping: bool = False
         self._primed_devices: set[str] = set()
         self._candidates_read_devices: set[str] = set()
+        # Time program key -> editor, shared by its sensor/select/number/time entities
+        self.time_program_editors: dict[str, TimeProgramEditor] = {}
 
     async def async_start(self) -> None:
         self._unsub = await mqtt.async_subscribe(

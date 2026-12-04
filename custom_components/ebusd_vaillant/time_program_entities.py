@@ -11,6 +11,7 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import Entity
 
+from .coordinator import EbusdCoordinator
 from .device import build_device_info
 from .discovery import TIMER_SLOTS_PER_DAY, DiscoveredTimeProgram
 from .time_program import DAY_KEYS
@@ -27,9 +28,16 @@ class _EditorEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, hass: HomeAssistant, config: DiscoveredTimeProgram, suffix: str, name: str):
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: EbusdCoordinator,
+        config: DiscoveredTimeProgram,
+        suffix: str,
+        name: str,
+    ) -> None:
         self.hass = hass
-        self._editor: TimeProgramEditor = get_editor(hass, config)
+        self._editor: TimeProgramEditor = get_editor(hass, coordinator, config)
         self._attr_name = f"{self._editor.label} {name}"
         self._attr_unique_id = f"ebusd_tp_edit_{config.key}_{suffix}"
         self._attr_device_info = build_device_info(config)
@@ -56,8 +64,10 @@ class EbusdTimeProgramDaySelect(_EditorEntity, SelectEntity):
     _attr_icon = "mdi:calendar-week"
     _attr_options = [d.capitalize() for d in DAY_KEYS]
 
-    def __init__(self, hass: HomeAssistant, config: DiscoveredTimeProgram) -> None:
-        super().__init__(hass, config, "day", "day")
+    def __init__(
+        self, hass: HomeAssistant, coordinator: EbusdCoordinator, config: DiscoveredTimeProgram
+    ) -> None:
+        super().__init__(hass, coordinator, config, "day", "day")
 
     @property
     def current_option(self) -> str:
@@ -74,8 +84,10 @@ class EbusdTimeProgramSlotCount(_EditorEntity, NumberEntity):
     _attr_native_step = 1
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, hass: HomeAssistant, config: DiscoveredTimeProgram) -> None:
-        super().__init__(hass, config, "slots", "slots")
+    def __init__(
+        self, hass: HomeAssistant, coordinator: EbusdCoordinator, config: DiscoveredTimeProgram
+    ) -> None:
+        super().__init__(hass, coordinator, config, "slots", "slots")
 
     @property
     def native_value(self) -> float:
@@ -88,9 +100,18 @@ class EbusdTimeProgramSlotCount(_EditorEntity, NumberEntity):
 class EbusdTimeProgramSlotTime(_EditorEntity, TimeEntity):
     _attr_icon = "mdi:clock-outline"
 
-    def __init__(self, hass: HomeAssistant, config: DiscoveredTimeProgram, idx: int, end: bool):
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: EbusdCoordinator,
+        config: DiscoveredTimeProgram,
+        idx: int,
+        end: bool,
+    ) -> None:
         part = "end" if end else "start"
-        super().__init__(hass, config, f"slot{idx + 1}_{part}", f"slot {idx + 1} {part}")
+        super().__init__(
+            hass, coordinator, config, f"slot{idx + 1}_{part}", f"slot {idx + 1} {part}"
+        )
         self._idx = idx
         self._end = end
 
@@ -121,8 +142,16 @@ class EbusdTimeProgramSlotTemp(_EditorEntity, NumberEntity):
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, hass: HomeAssistant, config: DiscoveredTimeProgram, idx: int) -> None:
-        super().__init__(hass, config, f"slot{idx + 1}_temp", f"slot {idx + 1} temperature")
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: EbusdCoordinator,
+        config: DiscoveredTimeProgram,
+        idx: int,
+    ) -> None:
+        super().__init__(
+            hass, coordinator, config, f"slot{idx + 1}_temp", f"slot {idx + 1} temperature"
+        )
         self._idx = idx
 
     @property

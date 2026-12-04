@@ -27,7 +27,7 @@ async def async_setup_entry(
                 seen.add(e.key)
                 for idx in range(TIMER_SLOTS_PER_DAY):
                     for end in (False, True):
-                        new.append(EbusdTimeProgramSlotTime(hass, e, idx, end))
+                        new.append(EbusdTimeProgramSlotTime(hass, coordinator, e, idx, end))
         if new:
             async_add_entities(new)
 

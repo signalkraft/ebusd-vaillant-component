@@ -1,12 +1,13 @@
 """Tests for reading time programs (Zeitprogramme): discovery, parsing, sensor entity."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
@@ -19,6 +20,7 @@ from custom_components.ebusd_vaillant.discovery import (
     _analyze,
     payload_values,
 )
+from custom_components.ebusd_vaillant.sensor import REFRESH_DELAY_SECONDS
 from custom_components.ebusd_vaillant.time_program import (
     build_schedule,
     next_change,
@@ -312,12 +314,19 @@ async def setup_entry(hass, mqtt_mock):
     await hass.async_block_till_done()
 
 
+async def _settle(hass) -> None:
+    """Let the sensor's bundled refresh (REFRESH_DELAY_SECONDS) run."""
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=REFRESH_DELAY_SECONDS))
+    await hass.async_block_till_done()
+
+
 async def _fire(hass, msgs: dict) -> None:
     # twice: first round triggers discovery, second delivers values to new entities
     for _ in range(2):
         for topic, payload in msgs.items():
             async_fire_mqtt_message(hass, topic, json.dumps(payload))
-        await hass.async_block_till_done()
+        await _settle(hass)
 
 
 def _time_program_state(hass):
@@ -372,7 +381,7 @@ async def test_sensor_follows_slot_changes(hass, setup_entry, freezer):
         f"{PREFIX}/{DEVICE}/Z1Timer_Monday0",
         json.dumps(_slot("06:00", "13:00", 21)),
     )
-    await hass.async_block_till_done()
+    await _settle(hass)
     state = _time_program_state(hass)
     assert state.state == "active"
     assert state.attributes["slot_end"] == "13:00"
