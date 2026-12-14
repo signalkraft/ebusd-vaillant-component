@@ -255,6 +255,15 @@ class EbusdCoordinator:
     def mqtt_values(self) -> dict[str, dict[str, Any]]:
         return dict(self._by_device)
 
+    @property
+    def polled_topics(self) -> dict[str, int]:
+        """Topics ebusd was asked to poll, with their priority."""
+        return dict(self._primed_topics)
+
+    def discovered_entities(self) -> list[DiscoveredEntity]:
+        """The entities discovery currently finds in the cached values."""
+        return self._analyze()
+
     def get_current_value(self, topic_cfg: TopicConfig) -> Any:
         """Return the cached value for a topic config, or None if not yet received."""
         parts = topic_cfg.read_topic.split("/")

@@ -16,6 +16,11 @@ After installing the integration, use the built-in diagnostic services:
    (e.g. 30 seconds)  -  subscribes to the ebusd prefix and returns every
    message received during that window
 
+The diagnostics download (**Settings :material-arrow-right: Devices & services
+:material-arrow-right: ebusd Vaillant :material-arrow-right: :material-dots-vertical:
+:material-arrow-right: Download diagnostics**) holds the same cached values under
+`mqtt_values`, plus what the integration discovered from them.
+
 Save the result to `tests/data/<name>.yml` (use any descriptive filename).
 The test suite runs against every `.yml` and `.yaml` file in that directory.
 

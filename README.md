@@ -62,10 +62,18 @@ controlled over [ebusd](https://github.com/john30/ebusd) via MQTT.
 
 ## Services
 
-The integration exposes two diagnostic services:
+For automations: `set_quick_veto`, `cancel_quick_veto`, `set_away`, `cancel_away`,
+`hot_water_boost`, `set_cooling_for_days` and `cancel_cooling_for_days`, see
+[Services](https://signalkraft.com/ebusd-vaillant-component/services/).
+
+For troubleshooting:
 
 - `ebusd_vaillant.dump_mqtt_values`  -  returns all accumulated MQTT values as YAML
 - `ebusd_vaillant.record_topic_changes`  -  listens for `timeout` seconds and returns received topic values
+
+When you report an issue, attach the diagnostics download: **Settings > Devices &
+services > ebusd Vaillant**, three-dot menu, **Download diagnostics**. It holds the cached ebusd values
+and what the integration discovered from them; device serial numbers are removed.
 
 ## MQTT Mapping
 
