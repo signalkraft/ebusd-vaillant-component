@@ -31,6 +31,7 @@ from .device import build_device_info
 from .discovery import DiscoveredWaterHeater, TopicConfig, _get, mode_vocab_from_value
 from .entity_compat import NativeTemperatureMixin
 from .services import register_entity, unregister_entity
+from .writes import async_write_setpoint
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -339,7 +340,7 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
         if cfg.write_topic is None:
             self._warn_no_write("temperature")
             return
-        await mqtt.async_publish(self.hass, cfg.write_topic, str(temp))
+        await async_write_setpoint(self, cfg, temp)
 
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         if operation_mode == "boost":

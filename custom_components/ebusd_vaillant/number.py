@@ -18,6 +18,7 @@ from .coordinator import EbusdCoordinator
 from .device import build_device_info
 from .discovery import TIMER_SLOTS_PER_DAY, DiscoveredCoolTempLimit, TopicConfig, _get
 from .time_program_entities import EbusdTimeProgramSlotCount, EbusdTimeProgramSlotTemp, editable
+from .writes import async_write_setpoint
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,4 +122,4 @@ class EbusdCoolTempLimitEntity(NumberEntity):
                 self.entity_id,
             )
             return
-        await mqtt.async_publish(self.hass, self._config.cool_temp.write_topic, str(value))
+        await async_write_setpoint(self, self._config.cool_temp, value)

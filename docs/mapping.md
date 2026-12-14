@@ -16,6 +16,17 @@ The default prefix is `ebusd`. The `device_id` is the ebusd device identifier
 (e.g. `700` for a boiler). Each message payload is JSON with
 dot-notation fields, typically `value.value`.
 
+### Setpoint writes
+
+The controller stores setpoints in EEPROM, which wears with every write. Target
+temperatures (hot water, cooling, flow limits, quick veto) are therefore
+written with a guard per topic:
+
+* A value equal to the current one is not written.
+* The first change is written at once. Further changes within 10 seconds, such
+  as dragging a slider, are combined, and only the last one is written.
+* Mode, boost and away changes are written at once.
+
 ## HVAC mode translation
 
 Heating and cooling use separate ebusd topics. The heating mode comes from

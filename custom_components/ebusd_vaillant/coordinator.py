@@ -52,6 +52,7 @@ from .discovery import (
     discover_manufacturer,
     discovery_candidate_topics,
 )
+from .writes import WriteGuard
 
 if TYPE_CHECKING:
     from .time_program_editor import TimeProgramEditor
@@ -137,6 +138,7 @@ class EbusdCoordinator:
         # Topics that already got their poll priority. ebusd keeps it until it
         # restarts, and every ?1 makes ebusd read the message right away.
         self._primed_topics: dict[str, int] = {}
+        self._writes = WriteGuard(hass)
         self._ebusd_uptime: float | None = None
         # Time program key -> editor, shared by its sensor/select/number/time entities
         self.time_program_editors: dict[str, TimeProgramEditor] = {}
@@ -230,7 +232,17 @@ class EbusdCoordinator:
                 return
             await mqtt.async_publish(self._hass, topic + "/get", "")
 
+    async def async_write_setpoint(
+        self, topic_cfg: TopicConfig, payload: str, skip_unchanged: bool = True
+    ) -> None:
+        """Write a setpoint through the EEPROM write guard (see writes.py)."""
+        if topic_cfg.write_topic is None:
+            return
+        current = self.get_current_value(topic_cfg) if skip_unchanged else None
+        await self._writes.async_write(topic_cfg.write_topic, payload, current)
+
     def async_stop(self) -> None:
+        self._writes.async_stop()
         self._stopping = True
         if self._unsub:
             self._unsub()

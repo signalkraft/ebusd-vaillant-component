@@ -53,6 +53,7 @@ from .discovery import (
 )
 from .entity_compat import NativeTemperatureMixin
 from .services import register_entity, unregister_entity
+from .writes import async_write_setpoint
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -651,7 +652,8 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
     async def _publish_quick_veto(self, temp: float, duration: float | None = None) -> None:
         qv = self._config.quick_veto_temp
         if qv and qv.write_topic:
-            await self._publish(qv.write_topic, str(temp))
+            # Writing the quick veto temperature starts it, even when it is unchanged.
+            await async_write_setpoint(self, qv, temp, skip_unchanged=False)
         else:
             self._warn_no_write("quick veto temperature", qv)
         qd = self._config.quick_veto_duration
@@ -684,7 +686,7 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
         if high is not None and self._config.target_temperature_high:
             cfg = self._config.target_temperature_high
             if cfg.write_topic:
-                await self._publish(cfg.write_topic, str(high))
+                await async_write_setpoint(self, cfg, high)
             else:
                 self._warn_no_write("target temperature", cfg)
         if low is not None and self._config.target_temperature_low:
@@ -813,6 +815,6 @@ class EbusdFlowTempRangeEntity(_EbusdSetpointBase):
         low = kwargs.get("target_temp_low")
         high = kwargs.get("target_temp_high")
         if low is not None and self._config.min_flow_temp.write_topic:
-            await mqtt.async_publish(self.hass, self._config.min_flow_temp.write_topic, str(low))
+            await async_write_setpoint(self, self._config.min_flow_temp, low)
         if high is not None and self._config.max_flow_temp.write_topic:
-            await mqtt.async_publish(self.hass, self._config.max_flow_temp.write_topic, str(high))
+            await async_write_setpoint(self, self._config.max_flow_temp, high)
