@@ -273,6 +273,8 @@ class SensorConfig:
     kind: numeric, enum (with options) or fault (binary problem sensor).
     poll_priority: ebusd poll priority. Live values use POLL_PRIORITY_LIVE,
         counters and messages other bus members already read use POLL_PRIORITY_SLOW.
+    numeric_only: only created once the value is a number (ebusd defines the
+        message, but no unit is connected otherwise).
     """
 
     topic_keys: tuple[str, ...]
@@ -290,6 +292,21 @@ class SensorConfig:
     enabled_default: bool = True
     poll_priority: int = POLL_PRIORITY_LIVE
     translation_key: str | None = None
+    numeric_only: bool = False
+
+
+def _room(topic: str, name: str, key: str, humidity: bool = False) -> SensorConfig:
+    """Room sensor of the controller or of a VR 92 remote control unit."""
+    return SensorConfig(
+        (topic,),
+        name,
+        "measurement",
+        "%" if humidity else "°C",
+        "humidity" if humidity else "temperature",
+        key=key,
+        poll_priority=POLL_PRIORITY_SLOW,
+        numeric_only=True,
+    )
 
 
 def _power(topic: str, name: str) -> SensorConfig:
@@ -400,6 +417,29 @@ _SENSOR_CONFIGS: list[SensorConfig] = [
         "%",
         "humidity",
         key="max_room_humidity",
+    ),
+    _room("RoomTemp", "Room Temperature", "room_temperature"),
+    _room("RoomHumidity", "Room Humidity", "room_humidity", humidity=True),
+    *[
+        _room(
+            f"VR92Addr{n}Room{kind}", f"Remote {n} {label}", f"vr92_{n}_{key}", kind == "Humidity"
+        )
+        for n in range(1, 8)
+        for kind, label, key in (
+            ("Temp", "Room Temperature", "room_temperature"),
+            ("Humidity", "Room Humidity", "room_humidity"),
+        )
+    ],
+    SensorConfig(
+        ("GreenIQ",),
+        "Green iQ",
+        None,
+        device_class="enum",
+        key="green_iq",
+        kind=SENSOR_KIND_ENUM,
+        options=("off", "on"),
+        poll_priority=POLL_PRIORITY_SLOW,
+        translation_key="green_iq",
     ),
     _pressure(("WaterPressure", "DisplaySystemPressure"), "Water Pressure", "pressure"),
     _power("PowerConsumptionHmu", "Heat Pump Electrical Power"),
@@ -901,6 +941,9 @@ _ROLE_PATTERNS: dict[str, list[str]] = {
     "hwc_timer_slot": ["HwcTimer_{day}{slot}"],
     "cc_timer_timeframes": ["CcTimer_Timeframes", "CcTimer_Timeslots"],
     "cc_timer_slot": ["CcTimer_{day}{slot}"],
+    # Heat pump noise reduction periods (newer ctlv2/ctlv3/basv definitions)
+    "silent_timer_timeframes": ["SilentTimer_Timeframes", "SilentTimer_Timeslots"],
+    "silent_timer_slot": ["SilentTimer_{day}{slot}"],
 }
 
 
@@ -1062,7 +1105,7 @@ def _discover_time_program(
 ) -> tuple[TopicConfig, dict[str, list[TopicConfig]]] | None:
     """Resolve the timeframes + slot topics for one time program.
 
-    *kind* is the role prefix ("zone", "hwc" or "cc").  Returns ``None`` when
+    *kind* is the role prefix ("zone", "hwc", "cc" or "silent").  Returns ``None`` when
     neither the Timeframes message nor any slot message is present on the
     device.  Slot messages not received yet fall back to their canonical names
     so they can be primed (requested via ``/get``) and subscribed to.
@@ -1280,6 +1323,35 @@ def _analyze(
                     hw_version=_hw,
                 )
             )
+
+        # --- Noise reduction periods of the heat pump (SilentTimer_*), on the controller ---
+        # Only once the Timeslots message arrived: the slot messages alone are also
+        # defined on controllers without a heat pump.
+        if _resolve_key(msgs, "silent_timer_timeframes") is not None:
+            found = _discover_time_program(msgs, prefix, device_id, "silent")
+            if found is not None:
+                tf_cfg, slot_cfgs = found
+                entities.append(
+                    DiscoveredTimeProgram(
+                        device_id=device_id,
+                        key=f"{device_id}_silent_timer",
+                        name="Noise Reduction Time Program",
+                        program="noise_reduction",
+                        timeframes=tf_cfg,
+                        slots=slot_cfgs,
+                        has_temperature=False,
+                        device_key=device_id,
+                        device_name=(
+                            f"{display_name} "
+                            f"{DEVICE_TYPE_LABELS.get(device_id.lower(), device_id.upper())}"
+                        ),
+                        parent_key=prefix,
+                        manufacturer=_manufacturer,
+                        model=_model,
+                        sw_version=_sw,
+                        hw_version=_hw,
+                    )
+                )
 
         # Heating circuit flow temperature range:
         # Hc{n}MinFlowTempDesired + Hc{n}MaxFlowTempDesired
@@ -1646,6 +1718,8 @@ def _analyze(
                 found_field = f"{pattern.field}.value"
                 if _get(msgs[found_key], found_field) is None:
                     continue
+            if pattern.numeric_only and not _is_number(_get(msgs[found_key], found_field)):
+                continue
 
             key_suffix = pattern.key or pattern.topic_keys[0].lower()
 

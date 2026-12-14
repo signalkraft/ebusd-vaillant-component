@@ -38,6 +38,9 @@ publishes them.
 | Outside Temperature Average | `OutsideTempAvg` | °C |
 | Room Humidity | `Z{n}RoomHumidity` / `z{n}RoomHumidity` | % |
 | Maximum Room Humidity | `MaxRoomHumidity` | % |
+| Room Temperature / Room Humidity (controller's own sensor) | `RoomTemp` / `RoomHumidity` | °C / % |
+| Remote *n* Room Temperature / Humidity (VR 92 at address *n*, 1-7) | `VR92Addr{n}RoomTemp` / `VR92Addr{n}RoomHumidity` | °C / % |
+| Green iQ (`on` / `off`, read-only) | `GreenIQ` | -- |
 | Water Pressure | `WaterPressure` / `DisplaySystemPressure` | bar |
 | Electrical power, energy and COP | `PowerConsumptionHmu`, `Yield*`, `Cop*`, ... | kW / kWh / -- |
 

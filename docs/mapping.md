@@ -264,6 +264,10 @@ The sensor state is `active` while the current time lies inside a slot, and
 | `slot_temperature` | `21.0` (not for circulation) |
 | `next_change` | Next time the state or slot temperature changes, ISO 8601 |
 
+The **Noise Reduction Time Program** on the controller device shows when the
+heat pump runs quieter (`SilentTimer_Timeslots` and `SilentTimer_{Day}{0..2}`,
+newer definitions only). It is read-only.
+
 Timer messages are not polled, since a program has up to 22 of them. They are
 read once, again after ebusd restarts, after a change from Home Assistant and
 every hour, so changes made in the myVAILLANT app show up within an hour.

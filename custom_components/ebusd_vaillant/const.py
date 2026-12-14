@@ -201,6 +201,12 @@ _DISCOVERY_TOPICS_SENSORS = [
     "PowerConsumptionHmu",
     "CurrentConsumedPower",
     "CurrentYieldPower",
+    "GreenIQ",
+    "RoomTemp",
+    "RoomHumidity",
+    *[f"VR92Addr{n}Room{kind}" for n in range(1, 8) for kind in ("Temp", "Humidity")],
+    "SilentTimer_Timeslots",
+    "SilentTimer_Timeframes",
 ]
 
 # ebusd topics primed during discovery for each zone (n = 1..max_zones).

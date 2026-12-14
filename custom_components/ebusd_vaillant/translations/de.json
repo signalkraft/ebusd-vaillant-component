@@ -73,6 +73,13 @@
           "hwc": "Warmwasser"
         }
       },
+      "green_iq": {
+        "name": "Green iQ",
+        "state": {
+          "off": "Aus",
+          "on": "An"
+        }
+      },
       "compressor_speed": {
         "name": "Kompressordrehzahl"
       },
@@ -93,6 +100,12 @@
       },
       "starts": {
         "name": "Starts"
+      },
+      "ebusd_time_program": {
+        "state": {
+          "active": "Aktiv",
+          "inactive": "Inaktiv"
+        }
       }
     },
     "water_heater": {
@@ -111,14 +124,6 @@
               "false": "Nein"
             }
           }
-        }
-      }
-    },
-    "sensor": {
-      "ebusd_time_program": {
-        "state": {
-          "active": "Aktiv",
-          "inactive": "Inaktiv"
         }
       }
     }
