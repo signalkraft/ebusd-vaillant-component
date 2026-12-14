@@ -27,27 +27,32 @@ DEFAULT_ZONES_WITH_TEMP_ONLY = True
 CONF_PRIME_VALUES = "prime_poll_values"
 DEFAULT_PRIME_VALUES = True
 
+# Operating mode vocabulary of the controller definitions (Z{n}OpMode, HwcOpMode,
+# Z{n}CoolingOpMode). Older ebusd-configuration files use off/auto/day/night, the
+# TypeSpec-based ones (15.ctlv2/ctlv3/basv2, 2025+) use off/auto/manual.
+MODE_VOCAB_DAY = "day"
+MODE_VOCAB_MANUAL = "manual"
+
 # ebusd → HA HVAC mode (heating zones: Z1OpMode, Z2OpMode, hmu/SetMode.hcmode)
 EBUSD_TO_HA_HVAC = {
     "auto": "auto",
     "day": "heat",
+    "manual": "heat",
     "night": "cool",
     "off": "off",
     "heat": "heat",
     "cool": "cool",
 }
-# HA → ebusd heating mode. Cooling has its own topic (Z{n}OpModeCooling),
-# so "cool" is deliberately absent here.
+# HA → ebusd heating mode, per vocabulary. Cooling has its own topic
+# (Z{n}OpModeCooling), so "cool" is deliberately absent here.
 HA_TO_EBUSD_HVAC = {
-    "auto": "auto",
-    "heat": "day",
-    "off": "off",
+    MODE_VOCAB_DAY: {"auto": "auto", "heat": "day", "off": "off"},
+    MODE_VOCAB_MANUAL: {"auto": "auto", "heat": "manual", "off": "off"},
 }
-# HA → ebusd cooling mode (Z{n}OpModeCooling): day = manual, auto = scheduled.
+# HA → ebusd cooling mode (Z{n}OpModeCooling): day/manual = manual, auto = scheduled.
 HA_TO_EBUSD_COOLING = {
-    "auto": "auto",
-    "cool": "day",
-    "off": "off",
+    MODE_VOCAB_DAY: {"auto": "auto", "cool": "day", "off": "off"},
+    MODE_VOCAB_MANUAL: {"auto": "auto", "cool": "manual", "off": "off"},
 }
 
 # Whether zones offer cooling (heat/cool target range and the cool HVAC mode).
@@ -59,8 +64,11 @@ COOLING_DISABLED = "disabled"
 COOLING_OPTIONS = [COOLING_AUTO, COOLING_ENABLED, COOLING_DISABLED]
 DEFAULT_COOLING = COOLING_AUTO
 
-# ebusd → HA water heater operation modes (HwcOpMode)
-HWC_OPERATION_MODES = ["auto", "day", "off"]
+# ebusd → HA water heater operation modes (HwcOpMode), per vocabulary
+HWC_OPERATION_MODES = {
+    MODE_VOCAB_DAY: ["auto", "day", "off"],
+    MODE_VOCAB_MANUAL: ["auto", "manual", "off"],
+}
 
 # Map RunDataStatuscode values from ebusd/hmu to HA HVAC action.
 _STAT_HVAC_ACTION_HEATING = frozenset(
@@ -163,6 +171,7 @@ _DISCOVERY_TOPICS_ZONE_SENSORS = ["Z{n}RoomHumidity", "z{n}RoomHumidity"]
 # Cooling topics primed during discovery for each zone.
 _DISCOVERY_TOPICS_ZONE_COOLING = [
     "Z{n}OpModeCooling",
+    "Z{n}CoolingOpMode",
     "z{n}OpModeCooling",
 ]
 

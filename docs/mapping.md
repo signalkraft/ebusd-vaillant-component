@@ -20,12 +20,12 @@ dot-notation fields, typically `value.value`.
 
 Heating and cooling use separate ebusd topics. The heating mode comes from
 `Z{n}OpMode` (or `z{n}OpModeHeating`), the cooling mode from
-`Z{n}OpModeCooling`:
+`Z{n}OpModeCooling` (`Z{n}CoolingOpMode` in newer definitions):
 
 | ebusd heating value | HA HVAC mode |
 |---|---|
 | `auto` | `auto` |
-| `day` | `heat` |
+| `day` / `manual` | `heat` |
 | `night` | `cool` |
 | `heat` | `heat` |
 | `cool` | `cool` |
@@ -33,7 +33,7 @@ Heating and cooling use separate ebusd topics. The heating mode comes from
 
 | ebusd cooling value | Meaning | HA HVAC mode |
 |---|---|---|
-| `day` | Manual cooling | `cool` |
+| `day` / `manual` | Manual cooling | `cool` |
 | `auto` | Scheduled cooling | `auto` |
 | `off` | Cooling off | `off` |
 
@@ -44,6 +44,15 @@ topics when they exist. Systems without a cooling topic do not offer `cool`.
 For water heaters, the raw ebusd operation mode values (`auto`, `day`, `off`)
 are passed through directly.  When `HwcSFMode` is available, an additional
 `boost` mode is added to the operation list.
+
+### Newer controller definitions
+
+The TypeSpec-based ebusd definitions (2025+, e.g. `15.ctlv2`, `15.ctlv3`,
+`15.basv2`) name manual mode `manual` instead of `day`, have no `night` value
+and rename `Z{n}DayTemp` to `Z{n}ManualTemp`. The integration detects this per
+controller, from the first `manual`/`day`/`night` value it reads or from
+`Z{n}ManualTemp` without `Z{n}DayTemp`, and writes `manual` instead of `day`.
+The water heater then offers `auto`, `manual` and `off`.
 
 ## Supported device names
 
@@ -81,11 +90,11 @@ Climate entities are created for each heating zone that has both a
 | MQTT message | Field | Access | HA control / attribute |
 |---|---|---|---|
 | `Z{n}OpMode` | `value.value` | read/write | HVAC mode (heating) |
-| `Z{n}OpModeCooling` | `value.value` | read/write | HVAC mode `cool` (manual cooling) |
+| `Z{n}OpModeCooling` / `Z{n}CoolingOpMode` | `value.value` | read/write | HVAC mode `cool` (manual cooling) |
 | `Z{n}RoomTemp` | `value.value` | read | Current temperature |
 | `RunDataStatuscode`, `Status01` (heat pump) | `value.value`, `pumpstate.value` | read | `hvac_action`, see [heat pump activity](entities.md#heat-pump-activity) |
 | `Z{n}RoomHumidity` / `z{n}RoomHumidity` | `value.value` | read | Room humidity sensor |
-| `Z{n}DayTemp` | `value.value` | read/write | Target temperature (or low in range mode) |
+| `Z{n}DayTemp` / `Z{n}ManualTemp` | `value.value` | read/write | Target temperature (or low in range mode) |
 | `Z{n}NightTemp` | `value.value` | read/write | Target temperature low |
 | `Z{n}CoolingTemp` | `value.value` | read/write | Target temperature high |
 | `CoolingStartDate` | `day`/`month`/`year` | read/write | Cooling season start |
@@ -133,7 +142,7 @@ are present.
 
 | MQTT message | Field | Access | HA control / attribute |
 |---|---|---|---|
-| `HwcOpMode` | `value.value` | read/write | Operation mode (`auto`, `day`, `off`) |
+| `HwcOpMode` | `value.value` | read/write | Operation mode (`auto`, `day` or `manual`, `off`) |
 | `HwcTempDesired` | `value.value` | read/write | Target temperature |
 | `HwcStorageTemp` | `value.value` | read | Current temperature |
 | `HwcStorageTempBottom` | `value.value` | read | Current temperature (fallback) |

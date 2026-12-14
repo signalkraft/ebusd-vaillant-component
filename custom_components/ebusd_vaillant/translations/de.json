@@ -100,6 +100,7 @@
         "state": {
           "auto": "Auto",
           "day": "Manuell",
+          "manual": "Manuell",
           "boost": "Boost"
         },
         "state_attributes": {

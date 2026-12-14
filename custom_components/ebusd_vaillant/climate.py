@@ -44,6 +44,7 @@ from .discovery import (
     DiscoveredFlowTempRange,
     TopicConfig,
     _get,
+    mode_vocab_from_value,
 )
 from .entity_compat import NativeTemperatureMixin
 from .services import register_climate_entity, unregister_climate_entity
@@ -145,6 +146,9 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
 
         self._heating_mode: str | None = None
         self._cooling_mode: str | None = None
+        # Learned from OpMode values; discovery's guess until a value reveals it.
+        self._mode_vocab = config.mode_vocab
+        self._mode_vocab_observed = False
 
         self._run_data_statuscode: str | None = None
         self._compressor_state: str | None = None
@@ -243,6 +247,8 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             if val is not None:
                 self._handle_cooling_mode(val)
         self._attr_hvac_modes = [_HA_HVAC_MODE[m] for m in config.hvac_modes if m in _HA_HVAC_MODE]
+        if not self._mode_vocab_observed:
+            self._mode_vocab = config.mode_vocab
         self._config = config
         self.async_write_ha_state()
 
@@ -298,14 +304,28 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             return HVACAction.IDLE
         return HVACAction.OFF
 
+    def _heating_value(self, ha_mode: str) -> str:
+        return HA_TO_EBUSD_HVAC[self._mode_vocab][ha_mode]
+
+    def _cooling_value(self, ha_mode: str) -> str:
+        return HA_TO_EBUSD_COOLING[self._mode_vocab][ha_mode]
+
+    @callback
+    def _learn_mode_vocab(self, value: str) -> None:
+        if (vocab := mode_vocab_from_value(value)) is not None:
+            self._mode_vocab_observed = True
+            self._mode_vocab = vocab
+
     @callback
     def _handle_mode(self, value: str) -> None:
+        self._learn_mode_vocab(value)
         self._heating_mode = str(value)
         self._attr_hvac_mode = self._compute_hvac_mode()
         self._attr_hvac_action = self._determine_hvac_action()
 
     @callback
     def _handle_cooling_mode(self, value: str) -> None:
+        self._learn_mode_vocab(value)
         self._cooling_mode = str(value)
         self._attr_hvac_mode = self._compute_hvac_mode()
         self._attr_hvac_action = self._determine_hvac_action()
@@ -313,11 +333,11 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
     def _compute_hvac_mode(self) -> HVACMode:
         """Combine the heating and cooling op-mode topics into one HVAC mode.
 
-        An active cooling mode (``day`` = manual) wins over the heating mode;
+        An active cooling mode (``day``/``manual``) wins over the heating mode;
         otherwise the heating mode decides.  A scheduled cooling mode (``auto``)
         only surfaces as auto when heating is off.
         """
-        if self._cooling_mode == "day":
+        if self._cooling_mode in ("day", "manual"):
             return HVACMode.COOL
         if self._heating_mode is not None:
             mode = _HA_HVAC_MODE.get(EBUSD_TO_HA_HVAC.get(self._heating_mode, "off"), HVACMode.OFF)
@@ -478,20 +498,20 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             # select manual cooling (day) on the separate cooling op-mode topic.
             if self._heating_mode == "off":
                 await self._write_mode(self._config.mode, "auto")
-            await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["cool"])
+            await self._write_mode(self._config.mode_cooling, self._cooling_value("cool"))
             return
         if hvac_mode == HVACMode.HEAT:
-            await self._write_mode(self._config.mode, HA_TO_EBUSD_HVAC["heat"])
+            await self._write_mode(self._config.mode, self._heating_value("heat"))
             return
         if hvac_mode == HVACMode.AUTO:
-            await self._write_mode(self._config.mode, HA_TO_EBUSD_HVAC["auto"])
+            await self._write_mode(self._config.mode, self._heating_value("auto"))
             if self._config.mode_cooling is not None:
-                await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["auto"])
+                await self._write_mode(self._config.mode_cooling, self._cooling_value("auto"))
             return
         if hvac_mode == HVACMode.OFF:
-            await self._write_mode(self._config.mode, HA_TO_EBUSD_HVAC["off"])
+            await self._write_mode(self._config.mode, self._heating_value("off"))
             if self._config.mode_cooling is not None:
-                await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["off"])
+                await self._write_mode(self._config.mode_cooling, self._cooling_value("off"))
             return
         self._warn_no_write(f"HVAC mode {hvac_mode}", self._config.mode)
 
@@ -516,14 +536,14 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
         today = date.today()
         await self._write_cooling_dates(today, today + timedelta(days=duration_days))
         if self._config.mode_cooling is not None:
-            await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["cool"])
+            await self._write_mode(self._config.mode_cooling, self._cooling_value("cool"))
 
     async def async_cancel_cooling_for_days(self) -> None:
         """Cancel the cooling season window by writing past dates."""
         past = date(2019, 1, 1)
         await self._write_cooling_dates(past, past)
         if self._config.mode_cooling is not None:
-            await self._write_mode(self._config.mode_cooling, HA_TO_EBUSD_COOLING["off"])
+            await self._write_mode(self._config.mode_cooling, self._cooling_value("off"))
 
     async def _publish_quick_veto(self, temp: float) -> None:
         qv = self._config.quick_veto_temp

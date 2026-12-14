@@ -73,6 +73,7 @@ def _entity_sig(e: DiscoveredEntity) -> tuple:
             e.cooling_start is not None,
             e.cooling_end is not None,
             e.cooling,
+            e.mode_vocab,
         )
     if isinstance(e, DiscoveredWaterHeater):
         return (
@@ -84,6 +85,7 @@ def _entity_sig(e: DiscoveredEntity) -> tuple:
             e.sf_mode is not None,
             e.run_data_status is not None,
             e.compressor_state is not None,
+            e.mode_vocab,
         )
     if isinstance(e, DiscoveredHwcLoading):
         return (e.key, e.run_data_status is not None, e.compressor_state is not None)

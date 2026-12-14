@@ -99,7 +99,8 @@
       "ebusd_water_heater": {
         "state": {
           "auto": "Auto",
-          "day": "Day"
+          "day": "Day",
+          "manual": "Manual"
         },
         "state_attributes": {
           "heating": {
