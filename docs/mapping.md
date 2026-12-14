@@ -264,6 +264,9 @@ The sensor state is `active` while the current time lies inside a slot, and
 | `slot_temperature` | `21.0` (not for circulation) |
 | `next_change` | Next time the state or slot temperature changes, ISO 8601 |
 
+Hot water, circulation and zone heating programs are also calendars
+(`... Schedule`), see [Dashboard cards](dashboard-cards.md#calendar).
+
 The **Noise Reduction Time Program** on the controller device shows when the
 heat pump runs quieter (`SilentTimer_Timeslots` and `SilentTimer_{Day}{0..2}`,
 newer definitions only). It is read-only.

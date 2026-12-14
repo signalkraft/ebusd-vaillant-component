@@ -9,6 +9,31 @@ slot count and the slot times.
     your device (for example `heating_vaillant_local_ebusd_controller`). Find the
     exact IDs under **Settings** >> **Devices**.
 
+## Calendar
+
+Each editable time program is also a calendar, for example
+`calendar.ebusd_vaillant_zone_1_heating_schedule`. Open it under **Calendar** in
+the sidebar, or add a calendar card, to see and edit the week at once:
+
+```yaml
+type: calendar
+initial_view: listWeek
+entities:
+  - calendar.ebusd_vaillant_zone_1_heating_schedule
+  - calendar.ebusd_vaillant_hot_water_schedule
+```
+
+- Every slot is an event that repeats every week. Slots that are the same on
+  several weekdays are one series, for example `Mon, Tue, Wed, Thu`.
+- **Create** an event with a weekly (or daily) repetition and pick the weekdays.
+- **Edit** or **delete** an event for all events of the series: change its times
+  or weekdays. Removing a weekday from the repetition removes the slot from that day.
+- For heating, the temperature is part of the title: `Heating to 21.5 °C`.
+- A day holds at most 3 slots, slots must not overlap, and times snap to
+  10-minute steps. An event can end at midnight.
+- Changes are sent to the controller right away, one message per slot of each
+  changed day.
+
 ## How editing works
 
 - Select the weekday first. The slot entities then show and edit that day.

@@ -340,6 +340,38 @@ class TimeProgramEditor:
         slots[idx] = (new_start, new_end)
         self._stage_day(day, slots, self._day_temps(day, count))
 
+    # -- whole days (calendar) -------------------------------------------------
+
+    def day_entries(self, day: str) -> list[tuple[int, int, float | None]] | None:
+        """Slots of *day* as (start, end, temperature), minutes after midnight.
+
+        None while a slot within the day's count has not been read yet.
+        """
+        if self.counts is None:
+            return None
+        entries = []
+        for idx in range(self.count(day)):
+            slot = self.slots[day][idx]
+            if slot is None:
+                return None
+            start, end = _to_minutes(slot[0]), _to_minutes(slot[1])
+            if start is None or end is None or end <= start:
+                continue
+            temp = self.temps[day][idx] if self.uses_temperature else None
+            entries.append((start, end, temp))
+        return entries
+
+    async def async_write_days(self, days: dict[str, list[tuple[int, int, float | None]]]) -> None:
+        """Replace the slots of whole days and send them right away."""
+        for day, entries in days.items():
+            if entries:
+                slots = [(fmt_minutes(s), fmt_minutes(e)) for s, e, _ in entries]
+                self._stage_day(day, slots, [t for _, _, t in entries])
+            else:
+                first = self.slots[day][0] or ("00:00", "00:00")
+                self._stage_day(day, [first], [self.temps[day][0]], count=0)
+        await self.async_flush()
+
     async def async_set_count(self, count: int) -> None:
         """Change the number of slots of the selected day (whole day is sent after the delay)."""
         day = self.selected_day

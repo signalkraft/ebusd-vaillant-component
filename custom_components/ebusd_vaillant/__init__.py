@@ -29,6 +29,7 @@ from .services import async_register_services, async_unregister_services
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
+    "calendar",
     "binary_sensor",
     "climate",
     "datetime",
