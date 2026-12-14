@@ -221,3 +221,26 @@ async def test_quick_veto_switch_off_writes_sf_mode(hass, setup_entry, mqtt_clie
     calls = mqtt_client_mock.publish.call_args_list
     published = {c.args[0]: c.args[1] for c in calls if c.args[0].endswith("/set")}
     assert published == {f"{PREFIX}/{DEVICE}/Z1SFMode/set": "auto"}
+
+
+@pytest.mark.parametrize(("sf_mode", "shown"), [("auto", False), ("veto", True)])
+async def test_quick_veto_end_hidden_without_veto(hass, setup_entry, sf_mode, shown):
+    await _fire(hass, {**OLD, "Z1SFMode": _v(sf_mode)})
+    state = _state(hass, "datetime", "quick_veto_end").state
+    assert (state not in ("unknown", "unavailable")) is shown
+
+
+async def test_holiday_date_written_as_local_date(hass, setup_entry, mqtt_client_mock):
+    """Local midnight is the previous day in UTC: the controller gets the local date."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    await _fire(hass, OLD)
+    entity_id = _state(hass, "datetime", "zone_1_holiday_start").entity_id
+    mqtt_client_mock.publish.reset_mock()
+    await hass.services.async_call(
+        "datetime",
+        "set_value",
+        {"entity_id": entity_id, "datetime": "2026-12-20 00:00:00"},
+        blocking=True,
+    )
+    published = {c.args[0]: c.args[1] for c in mqtt_client_mock.publish.call_args_list}
+    assert published[f"{PREFIX}/{DEVICE}/Z1HolidayStartPeriod/set"] == "20.12.2026"

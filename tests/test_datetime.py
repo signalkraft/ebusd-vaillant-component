@@ -67,7 +67,7 @@ async def test_all_datetime_entities_discovered(hass, setup_entry):
 async def test_quick_veto_end_state(hass, setup_entry, freezer):
     freezer.move_to("2026-06-10")
     await _fire(hass)
-    assert _find_entity(hass, "quick_veto_end").state == "2026-06-15T02:51:00+00:00"
+    assert _find_entity(hass, "quick_veto_end").state == "2026-06-15T09:51:00+00:00"
 
 
 async def test_quick_veto_end_unknown_before_mqtt(hass, setup_entry):
@@ -91,7 +91,7 @@ async def test_quick_veto_end_updates_on_mqtt(hass, setup_entry, freezer):
         json.dumps({"value": {"value": "10:00:00"}}),
     )
     await hass.async_block_till_done()
-    assert _find_entity(hass, "quick_veto_end").state == "2026-06-20T10:00:00+00:00"
+    assert _find_entity(hass, "quick_veto_end").state == "2026-06-20T17:00:00+00:00"
 
 
 async def test_quick_veto_end_unknown_when_in_past(hass, setup_entry, freezer):
@@ -152,8 +152,8 @@ async def test_holiday_start_end_updates_on_mqtt(hass, setup_entry):
         json.dumps({"value": {"value": "20.06.2026"}}),
     )
     await hass.async_block_till_done()
-    assert _find_entity(hass, "holiday_start").state == "2026-06-15T00:00:00+00:00"
-    assert _find_entity(hass, "holiday_end").state == "2026-06-20T00:00:00+00:00"
+    assert _find_entity(hass, "holiday_start").state == "2026-06-15T07:00:00+00:00"
+    assert _find_entity(hass, "holiday_end").state == "2026-06-20T07:00:00+00:00"
 
 
 HWC_HOLIDAY_MSGS: dict[str, dict] = {
@@ -178,5 +178,5 @@ async def test_hwc_holiday_datetime_entities_created(hass, setup_entry):
 async def test_hwc_holiday_start_end_state(hass, setup_entry):
     """HWC holiday start/end entities show correct dates."""
     await _fire(hass, HWC_HOLIDAY_MSGS)
-    assert _find_entity(hass, "hot_water_holiday_start").state == "2026-06-01T00:00:00+00:00"
-    assert _find_entity(hass, "hot_water_holiday_end").state == "2026-06-15T00:00:00+00:00"
+    assert _find_entity(hass, "hot_water_holiday_start").state == "2026-06-01T07:00:00+00:00"
+    assert _find_entity(hass, "hot_water_holiday_end").state == "2026-06-15T07:00:00+00:00"

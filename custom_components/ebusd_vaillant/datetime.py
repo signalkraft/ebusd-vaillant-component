@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -12,8 +12,9 @@ from homeassistant.components.datetime import DateTimeEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, zone_boost, zone_status
 from .coordinator import EbusdCoordinator
 from .device import build_device_info
 from .discovery import DiscoveredClimate, DiscoveredWaterHeater, TopicConfig, _get
@@ -23,6 +24,11 @@ _LOGGER = logging.getLogger(__name__)
 _DATE_FMT = "%d.%m.%Y"
 _TIME_FMT = "%H:%M:%S"
 _HOLIDAY_RESET = "01.01.2015"
+
+
+def _local(value: datetime) -> datetime:
+    """Controller dates and times are local time: attach Home Assistant's time zone."""
+    return value.replace(tzinfo=dt_util.get_default_time_zone())
 
 
 async def async_setup_entry(
@@ -38,7 +44,9 @@ async def async_setup_entry(
         for e in entities:
             if isinstance(e, DiscoveredClimate):
                 key = f"{e.key}_quick_veto_end"
-                if key not in entities_by_key:
+                if key in entities_by_key:
+                    hass.async_create_task(entities_by_key[key].async_update_config(e))
+                else:
                     entity = EbusdQuickVetoEndEntity(hass, e)
                     entities_by_key[key] = entity
                     new.append(entity)
@@ -142,9 +150,16 @@ class EbusdQuickVetoEndEntity(DateTimeEntity):
         self._attr_native_value: datetime | None = None
         self._end_date: str | None = None
         self._end_time: str | None = None
+        self._zone_status: str | None = None
+        self._sf_mode: str | None = None
         self._unsubscribe: list[Any] = []
 
     async def async_added_to_hass(self) -> None:
+        # The end stays at its old value when a quick veto ends early.
+        if self._config.zone_status:
+            await self._subscribe(self._config.zone_status, self._handle_zone_status)
+        if self._config.sf_mode:
+            await self._subscribe(self._config.sf_mode, self._handle_sf_mode)
         if self._config.quick_veto_end_date:
             await self._subscribe(self._config.quick_veto_end_date, self._handle_end_date)
         if self._config.quick_veto_end_time:
@@ -178,16 +193,32 @@ class EbusdQuickVetoEndEntity(DateTimeEntity):
     def _handle_end_time(self, value: Any) -> None:
         self._end_time = str(value)
 
+    @callback
+    def _handle_zone_status(self, value: Any) -> None:
+        self._zone_status = zone_status(value)
+
+    @callback
+    def _handle_sf_mode(self, value: Any) -> None:
+        self._sf_mode = str(value).strip().lower()
+
+    async def async_update_config(self, config: DiscoveredClimate) -> None:
+        """Pick up Z{n}SFMode when it is discovered after the entity was created."""
+        if config.sf_mode and not self._config.sf_mode and self.entity_id:
+            await self._subscribe(config.sf_mode, self._handle_sf_mode)
+        self._config = config
+
     def _update_native_value(self) -> None:
         if not self._end_date or not self._end_time:
             self._attr_native_value = None
             return
+        if zone_boost(self._zone_status, self._sf_mode) is False:
+            self._attr_native_value = None
+            return
         try:
-            dt = datetime.strptime(f"{self._end_date} {self._end_time}", f"{_DATE_FMT} {_TIME_FMT}")
-            if dt.replace(tzinfo=UTC) < datetime.now(UTC):
-                self._attr_native_value = None
-                return
-            self._attr_native_value = dt.replace(tzinfo=UTC)
+            dt = _local(
+                datetime.strptime(f"{self._end_date} {self._end_time}", f"{_DATE_FMT} {_TIME_FMT}")
+            )
+            self._attr_native_value = None if dt < dt_util.now() else dt
         except ValueError:
             self._attr_native_value = None
 
@@ -283,14 +314,15 @@ class EbusdHolidayEntity(DateTimeEntity):
             self._attr_native_value = None
             return
         try:
-            self._attr_native_value = datetime.strptime(
-                f"{self._date} {self._time}", f"{_DATE_FMT} {_TIME_FMT}"
-            ).replace(tzinfo=UTC)
+            self._attr_native_value = _local(
+                datetime.strptime(f"{self._date} {self._time}", f"{_DATE_FMT} {_TIME_FMT}")
+            )
         except ValueError:
             self._attr_native_value = None
 
     async def async_set_value(self, value: datetime) -> None:
-        date_str = value.strftime(_DATE_FMT)
+        # Home Assistant passes UTC; the controller wants its local date.
+        date_str = dt_util.as_local(value).strftime(_DATE_FMT)
         date_cfg = getattr(self._config, self._date_attr)
         if date_cfg is None or date_cfg.write_topic is None:
             _LOGGER.warning(
@@ -369,7 +401,7 @@ class EbusdCoolingDateEntity(DateTimeEntity):
     def _handle_value(self, value: Any) -> None:
         parsed = self._parse_date(value)
         self._attr_native_value = (
-            datetime.combine(parsed, datetime.min.time(), tzinfo=UTC) if parsed else None
+            _local(datetime.combine(parsed, datetime.min.time())) if parsed else None
         )
 
     @staticmethod
@@ -414,7 +446,7 @@ class EbusdCoolingDateEntity(DateTimeEntity):
                 self.entity_id,
             )
             return
-        day = value.date()
+        day = dt_util.as_local(value).date()
         if cfg.write_fields:
             values = {"day": day.day, "month": day.month, "year": day.year % 100}
             payload = json.dumps({name: values.get(name.lower(), 0) for name in cfg.write_fields})
