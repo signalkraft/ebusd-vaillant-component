@@ -82,3 +82,11 @@ See the [MQTT Mapping](https://signalkraft.com/ebusd-vaillant-component/mapping/
 ## Troubleshooting
 
 Check the [ebus setup & troubleshooting](https://signalkraft.com/ebusd-vaillant-component/ebusd/#troubleshooting) guide.
+
+## Forks
+
+Releases ship `ebusd_vaillant.zip` (`"zip_release": true` in `hacs.json`), so the
+Home Assistant marketplace can count downloads. A fork without that release
+asset can't be installed through HACS: set `"zip_release": false` and remove
+`"filename"` in your fork's `hacs.json`, and HACS installs from the repository
+instead.
