@@ -106,6 +106,25 @@
           "active": "Active",
           "inactive": "Inactive"
         }
+      },
+      "solar_pump": {
+        "name": "Solar Pump",
+        "state": {
+          "off": "Off",
+          "on": "On"
+        }
+      },
+      "solar_loading_mode": {
+        "name": "Solar Loading Mode",
+        "state": {
+          "1": "Hot water support",
+          "2": "Heating support",
+          "3": "+10 K",
+          "4": "Swimming pool",
+          "5": "Hot water support (external control)",
+          "6": "Heating support (external control)",
+          "7": "+10 K (external control)"
+        }
       }
     },
     "water_heater": {

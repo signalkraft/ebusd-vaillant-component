@@ -237,6 +237,7 @@ DEVICE_TYPE_LABELS: dict[str, str] = {
     "ctlv3": "Controller",
     "700": "Controller",
     "720": "Controller",
+    "pms": "Solar",
     "vr_70": "Mixer Module",
     "vr_71": "Mixer Module",
     "vwz": "Zone Module",

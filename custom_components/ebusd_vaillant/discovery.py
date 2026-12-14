@@ -275,6 +275,9 @@ class SensorConfig:
         counters and messages other bus members already read use POLL_PRIORITY_SLOW.
     numeric_only: only created once the value is a number (ebusd defines the
         message, but no unit is connected otherwise).
+    circuits: ebusd circuits (device IDs) the sensor belongs to. A circuit with
+        sensors of its own gets only those, since its messages share names with
+        other devices (``YieldTotal`` of the solar station is not the heat pump's).
     """
 
     topic_keys: tuple[str, ...]
@@ -293,6 +296,11 @@ class SensorConfig:
     poll_priority: int = POLL_PRIORITY_LIVE
     translation_key: str | None = None
     numeric_only: bool = False
+    circuits: tuple[str, ...] | None = None
+
+
+# ebusd circuit name of the solar station PMS02 / VPM-S
+_SOLAR_CIRCUITS = ("pms",)
 
 
 def _room(topic: str, name: str, key: str, humidity: bool = False) -> SensorConfig:
@@ -442,6 +450,78 @@ _SENSOR_CONFIGS: list[SensorConfig] = [
         translation_key="green_iq",
     ),
     _pressure(("WaterPressure", "DisplaySystemPressure"), "Water Pressure", "pressure"),
+    # --- Solar station PMS02 / VPM-S (circuit pms, 06.pms) ---
+    *[
+        SensorConfig(
+            (f"Ntc{n}Sensor",),
+            name,
+            "measurement",
+            "°C",
+            "temperature",
+            key=key,
+            poll_priority=POLL_PRIORITY_SLOW,
+            circuits=_SOLAR_CIRCUITS,
+        )
+        for n, name, key in (
+            (1, "Collector Flow Temperature", "solar_collector_flow_temp"),
+            (2, "Collector Return Temperature", "solar_collector_return_temp"),
+            (3, "Buffer Flow Temperature", "solar_buffer_flow_temp"),
+            (4, "Buffer Return Temperature", "solar_buffer_return_temp"),
+        )
+    ],
+    SensorConfig(
+        ("SolPumpPower",),
+        "Solar Pump Power",
+        "measurement",
+        "%",
+        key="solar_pump_power",
+        poll_priority=POLL_PRIORITY_SLOW,
+        circuits=_SOLAR_CIRCUITS,
+    ),
+    SensorConfig(
+        ("SolPumpRelay",),
+        "Solar Pump",
+        None,
+        device_class="enum",
+        key="solar_pump",
+        kind=SENSOR_KIND_ENUM,
+        options=("off", "on"),
+        poll_priority=POLL_PRIORITY_SLOW,
+        translation_key="solar_pump",
+        circuits=_SOLAR_CIRCUITS,
+    ),
+    SensorConfig(
+        ("CurrentVPMLoadingMode",),
+        "Solar Loading Mode",
+        None,
+        device_class="enum",
+        key="solar_loading_mode",
+        kind=SENSOR_KIND_ENUM,
+        options=tuple(str(n) for n in range(1, 8)),
+        poll_priority=POLL_PRIORITY_SLOW,
+        translation_key="solar_loading_mode",
+        circuits=_SOLAR_CIRCUITS,
+    ),
+    SensorConfig(
+        ("YieldCurrentDay",),
+        "Solar Yield Today",
+        "total_increasing",
+        "kWh",
+        "energy",
+        key="solar_yield_today",
+        poll_priority=POLL_PRIORITY_SLOW,
+        circuits=_SOLAR_CIRCUITS,
+    ),
+    SensorConfig(
+        ("YieldTotal",),
+        "Solar Yield Total",
+        "total_increasing",
+        "kWh",
+        "energy",
+        key="solar_yield_total",
+        poll_priority=POLL_PRIORITY_SLOW,
+        circuits=_SOLAR_CIRCUITS,
+    ),
     _power("PowerConsumptionHmu", "Heat Pump Electrical Power"),
     _power("CurrentConsumedPower", "Electrical Power Consumed"),
     _power("CurrentYieldPower", "Heat Power Generated"),
@@ -1709,7 +1789,14 @@ def _analyze(
         _dev_label = DEVICE_TYPE_LABELS.get(device_id.lower(), device_id.upper())
         _heat_pump_key = device_id
         _heat_pump_name = f"{display_name} {_dev_label}"
+        _own_sensors = any(device_id.lower() in (c.circuits or ()) for c in _SENSOR_CONFIGS)
         for pattern in _SENSOR_CONFIGS:
+            if (
+                device_id.lower() not in (pattern.circuits or ())
+                if _own_sensors
+                else pattern.circuits is not None
+            ):
+                continue
             found_key, found_field = _find_topic(msgs, list(pattern.topic_keys))
             if found_key is None:
                 continue

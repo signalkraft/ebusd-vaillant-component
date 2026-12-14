@@ -106,6 +106,25 @@
           "active": "Aktiv",
           "inactive": "Inaktiv"
         }
+      },
+      "solar_pump": {
+        "name": "Solarpumpe",
+        "state": {
+          "off": "Aus",
+          "on": "An"
+        }
+      },
+      "solar_loading_mode": {
+        "name": "Solar-Lademodus",
+        "state": {
+          "1": "Warmwasserunterstützung",
+          "2": "Heizungsunterstützung",
+          "3": "+10 K",
+          "4": "Schwimmbad",
+          "5": "Warmwasserunterstützung (externe Regelung)",
+          "6": "Heizungsunterstützung (externe Regelung)",
+          "7": "+10 K (externe Regelung)"
+        }
       }
     },
     "water_heater": {

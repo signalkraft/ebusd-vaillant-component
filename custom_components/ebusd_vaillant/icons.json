@@ -52,6 +52,15 @@
         "state": {
           "inactive": "mdi:calendar-remove"
         }
+      },
+      "solar_pump": {
+        "default": "mdi:pump",
+        "state": {
+          "off": "mdi:pump-off"
+        }
+      },
+      "solar_loading_mode": {
+        "default": "mdi:solar-power-variant"
       }
     },
     "water_heater": {

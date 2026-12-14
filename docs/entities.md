@@ -68,6 +68,22 @@ messages exist depends on the heat pump: the aroTHERM plus, for example, has no
 Disabled sensors are not polled. Once you enable one, the integration asks
 ebusd to poll its message.
 
+## Solar station
+
+A PMS02 / VPM-S solar station (ebusd circuit `pms`, definition `06.pms`) gets
+its own **Solar** device. ebusd reads it on its own eBUS or the system bus.
+
+| Sensor | MQTT topic | Unit |
+|---|---|---|
+| Collector Flow Temperature | `Ntc1Sensor` | °C |
+| Collector Return Temperature | `Ntc2Sensor` | °C |
+| Buffer Flow Temperature | `Ntc3Sensor` | °C |
+| Buffer Return Temperature | `Ntc4Sensor` | °C |
+| Solar Pump Power | `SolPumpPower` | % |
+| Solar Pump (`on` / `off`) | `SolPumpRelay` | -- |
+| Solar Loading Mode (1 hot water support, 2 heating support, 3 +10 K, 4 swimming pool, 5-7 the same with external control) | `CurrentVPMLoadingMode` | -- |
+| Solar Yield Today / Total | `YieldCurrentDay` / `YieldTotal` | kWh |
+
 ## Fault binary sensors
 
 A **Fault** binary sensor (device class `problem`) is created for every device
