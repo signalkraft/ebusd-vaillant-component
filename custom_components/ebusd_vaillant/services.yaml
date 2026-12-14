@@ -51,3 +51,98 @@ cancel_cooling_for_days:
     entity:
       integration: ebusd_vaillant
       domain: climate
+
+set_quick_veto:
+  name: Set quick veto
+  description: >
+    Heat a zone to a temperature for a number of hours (quick veto), then
+    return to its time program.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain: climate
+  fields:
+    temperature:
+      name: Temperature
+      description: Target temperature during the quick veto.
+      required: true
+      example: 22
+      selector:
+        number:
+          min: 5
+          max: 30
+          step: 0.5
+          unit_of_measurement: °C
+    duration_hours:
+      name: Duration
+      description: >
+        Hours until the zone returns to its time program (0.5-12). Defaults to
+        the quick veto duration in the integration options.
+      required: false
+      example: 2
+      selector:
+        number:
+          min: 0.5
+          max: 12
+          step: 0.5
+          unit_of_measurement: h
+
+cancel_quick_veto:
+  name: Cancel quick veto
+  description: End a running quick veto of a zone.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain: climate
+
+set_away:
+  name: Set away
+  description: >
+    Set the holiday period of a zone or the hot water: from the start date to
+    the end date the controller keeps the zone at its frost protection
+    temperature and does not load the cylinder.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain:
+        - climate
+        - water_heater
+  fields:
+    start_date:
+      name: Start date
+      required: true
+      example: "2026-12-24"
+      selector:
+        date:
+    end_date:
+      name: End date
+      required: true
+      example: "2027-01-02"
+      selector:
+        date:
+
+cancel_away:
+  name: Cancel away
+  description: Clear the holiday period of a zone or the hot water.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain:
+        - climate
+        - water_heater
+
+hot_water_boost:
+  name: Hot water boost
+  description: Load the hot water cylinder once now, or stop a running boost.
+  target:
+    entity:
+      integration: ebusd_vaillant
+      domain: water_heater
+  fields:
+    enable:
+      name: Enable
+      description: Start the boost (on) or stop it (off).
+      required: false
+      default: true
+      selector:
+        boolean:

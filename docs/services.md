@@ -28,6 +28,10 @@ Available on: `EbusdClimateEntity`, `_EbusdSetpointBase`
 | [`turn_off`](https://my.home-assistant.io/redirect/developer_call_service/?service=climate.turn_off) | Turn the climate entity off. | -- |
 | [`ebusd_vaillant.set_cooling_for_days`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.set_cooling_for_days) | Start the controller's manual cooling season window. | `duration_days` (int, 1-365) |
 | [`ebusd_vaillant.cancel_cooling_for_days`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.cancel_cooling_for_days) | Cancel the cooling season window and turn cooling off. | -- |
+| [`ebusd_vaillant.set_quick_veto`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.set_quick_veto) | Heat the zone to a temperature for some hours (quick veto). | `temperature` (float, 5-30), `duration_hours` (float, 0.5-12, optional, default: option) |
+| [`ebusd_vaillant.cancel_quick_veto`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.cancel_quick_veto) | End a running quick veto. | -- |
+| [`ebusd_vaillant.set_away`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.set_away) | Set the holiday period. | `start_date` (date), `end_date` (date) |
+| [`ebusd_vaillant.cancel_away`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.cancel_away) | Clear the holiday period. | -- |
 
 ## Water Heater
 
@@ -41,6 +45,9 @@ Available on: `EbusdWaterHeaterEntity`
 | [`turn_off`](https://my.home-assistant.io/redirect/developer_call_service/?service=water_heater.turn_off) | Turn the water heater off. | -- |
 | [`turn_away_mode_on`](https://my.home-assistant.io/redirect/developer_call_service/?service=water_heater.turn_away_mode_on) | Turn away mode on. | -- |
 | [`turn_away_mode_off`](https://my.home-assistant.io/redirect/developer_call_service/?service=water_heater.turn_away_mode_off) | Turn away mode off. | -- |
+| [`ebusd_vaillant.set_away`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.set_away) | Set the holiday period of the hot water. | `start_date` (date), `end_date` (date) |
+| [`ebusd_vaillant.cancel_away`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.cancel_away) | Clear the holiday period of the hot water. | -- |
+| [`ebusd_vaillant.hot_water_boost`](https://my.home-assistant.io/redirect/developer_call_service/?service=ebusd_vaillant.hot_water_boost) | Load the cylinder once now, or stop the boost. | `enable` (bool, optional, default: true) |
 
 ## Switch
 

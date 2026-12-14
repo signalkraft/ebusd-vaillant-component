@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -30,6 +30,7 @@ from .coordinator import EbusdCoordinator
 from .device import build_device_info
 from .discovery import DiscoveredWaterHeater, TopicConfig, _get, mode_vocab_from_value
 from .entity_compat import NativeTemperatureMixin
+from .services import register_entity, unregister_entity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,9 +129,11 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
         if self._config.compressor_state:
             await self._subscribe(self._config.compressor_state, self._handle_compressor_state)
         self._seed_from_coordinator()
+        register_entity(self.hass, self)
         self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self) -> None:
+        unregister_entity(self.hass, self)
         for unsub in self._unsubscribe:
             unsub()
 
@@ -310,6 +313,23 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
     async def async_turn_away_mode_off(self) -> None:
         await self._write_holiday(self._config.holiday_start, _HOLIDAY_RESET)
         await self._write_holiday(self._config.holiday_end, _HOLIDAY_RESET)
+
+    async def async_set_away(self, start_date: date, end_date: date) -> None:
+        """Set the holiday period (the ebusd_vaillant.set_away service)."""
+        await self._write_holiday(self._config.holiday_start, start_date.strftime(_DATE_FMT))
+        await self._write_holiday(self._config.holiday_end, end_date.strftime(_DATE_FMT))
+
+    async def async_cancel_away(self) -> None:
+        """Clear the holiday period (the ebusd_vaillant.cancel_away service)."""
+        await self.async_turn_away_mode_off()
+
+    async def async_hot_water_boost(self, enable: bool = True) -> None:
+        """Load the cylinder once now, or stop it (the ebusd_vaillant.hot_water_boost service)."""
+        cfg = self._config.sf_mode
+        if cfg is None or cfg.write_topic is None:
+            self._warn_no_write("hot water boost")
+            return
+        await self._publish(cfg.write_topic, "load" if enable else "auto")
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         temp = kwargs.get(ATTR_TEMPERATURE)

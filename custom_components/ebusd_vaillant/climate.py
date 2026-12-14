@@ -52,7 +52,7 @@ from .discovery import (
     mode_vocab_from_value,
 )
 from .entity_compat import NativeTemperatureMixin
-from .services import register_climate_entity, unregister_climate_entity
+from .services import register_entity, unregister_entity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -176,7 +176,7 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
         self._unsubscribe: list[Any] = []
 
     async def async_added_to_hass(self) -> None:
-        register_climate_entity(self.hass, self)
+        register_entity(self.hass, self)
         await self._subscribe(self._config.mode, self._handle_mode)
         if self._config.mode_cooling:
             await self._subscribe(self._config.mode_cooling, self._handle_cooling_mode)
@@ -214,7 +214,7 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             await self._subscribe(self._config.sf_mode, self._handle_sf_mode)
 
     async def async_will_remove_from_hass(self) -> None:
-        unregister_climate_entity(self.hass, self)
+        unregister_entity(self.hass, self)
         for unsub in self._unsubscribe:
             unsub()
 
@@ -627,7 +627,28 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
         if self._config.mode_cooling is not None:
             await self._write_mode(self._config.mode_cooling, self._cooling_value("off"))
 
-    async def _publish_quick_veto(self, temp: float) -> None:
+    async def async_set_quick_veto(
+        self, temperature: float, duration_hours: float | None = None
+    ) -> None:
+        """Start a quick veto (the ebusd_vaillant.set_quick_veto service)."""
+        await self._publish_quick_veto(temperature, duration_hours)
+
+    async def async_cancel_quick_veto(self) -> None:
+        """End a running quick veto (the ebusd_vaillant.cancel_quick_veto service)."""
+        await self._cancel_quick_veto()
+        await self._read_back_zone()
+
+    async def async_set_away(self, start_date: date, end_date: date) -> None:
+        """Set the holiday period (the ebusd_vaillant.set_away service)."""
+        await self._write_holiday(self._config.holiday_start, start_date.strftime(_DATE_FMT))
+        await self._write_holiday(self._config.holiday_end, end_date.strftime(_DATE_FMT))
+
+    async def async_cancel_away(self) -> None:
+        """Clear the holiday period (the ebusd_vaillant.cancel_away service)."""
+        await self._write_holiday(self._config.holiday_start, _HOLIDAY_RESET)
+        await self._write_holiday(self._config.holiday_end, _HOLIDAY_RESET)
+
+    async def _publish_quick_veto(self, temp: float, duration: float | None = None) -> None:
         qv = self._config.quick_veto_temp
         if qv and qv.write_topic:
             await self._publish(qv.write_topic, str(temp))
@@ -635,7 +656,8 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             self._warn_no_write("quick veto temperature", qv)
         qd = self._config.quick_veto_duration
         if qd and qd.write_topic:
-            await self._publish(qd.write_topic, str(self._quick_veto_duration))
+            hours = self._quick_veto_duration if duration is None else duration
+            await self._publish(qd.write_topic, f"{hours:g}")
         else:
             self._warn_no_write("quick veto duration", qd)
         await self._read_back_zone()
