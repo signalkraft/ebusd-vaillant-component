@@ -81,6 +81,18 @@ Away mode sets a 7-day holiday period starting from today. Boost is triggered
 automatically when a target temperature is set in `auto` mode (writes quick
 veto temperature + 3-hour duration).
 
+Controllers with the newer definitions report the zone state in `Z{n}Status`.
+When it has a known value it decides the presets and the Quick Veto / Away Mode
+switches: `veto` is Boost, `holidayaway` is Away, anything else none. The value
+is also shown as the `zone_status` attribute. Without it, `Z{n}SFMode` decides
+Boost (`veto`), and only without both the quick veto end and the holiday dates
+decide: the controller keeps the old end date and time when a quick veto ends
+early.
+
+Ending Boost writes `auto` to `Z{n}SFMode`, which ends the quick veto right
+away. Without that message the integration writes duration `0` and a past end
+date, which some controllers only apply after 30 minutes.
+
 ## Heating zones (Z1-Z4)
 
 Climate entities are created for each heating zone that has both a
@@ -95,6 +107,9 @@ Climate entities are created for each heating zone that has both a
 | `RunDataStatuscode`, `Status01` (heat pump) | `value.value`, `pumpstate.value` | read | `hvac_action`, see [heat pump activity](entities.md#heat-pump-activity) |
 | `Z{n}RoomHumidity` / `z{n}RoomHumidity` | `value.value` | read | Room humidity sensor |
 | `Z{n}DayTemp` / `Z{n}ManualTemp` | `value.value` | read/write | Target temperature (or low in range mode) |
+| `Z{n}ActualRoomTempDesired` / `Z{n}TempDesired` | `value.value` | read | Effective target, see below |
+| `Z{n}Status` | `value.value` | read | Presets and `zone_status` attribute |
+| `Z{n}SFMode` | `value.value` | read/write | Boost while `veto`; `auto` ends it |
 | `Z{n}NightTemp` | `value.value` | read/write | Target temperature low |
 | `Z{n}CoolingTemp` | `value.value` | read/write | Target temperature high |
 | `CoolingStartDate` | `day`/`month`/`year` | read/write | Cooling season start |
@@ -134,6 +149,13 @@ adapts:
 | `Z{n}DayTemp` only | Target temperature | Set temp :material-arrow-right: writes `Z{n}QuickVetoTemp` + 3h duration (boost) |
 | `Z{n}DayTemp` + `Z{n}NightTemp` | Target temperature range | High = `DayTemp`, low = `NightTemp`; low change triggers boost |
 | `Z{n}DayTemp` + `Z{n}CoolingTemp` | Target temperature range | High = `CoolingTemp`, low = `DayTemp`; low change triggers boost |
+
+The effective target (`Z{n}ActualRoomTempDesired`, `Z{n}TempDesired` in newer
+definitions) is what the zone heats to right now, set by the time program or a
+quick veto. With a single target it is shown as the target temperature; with a
+range it is the `effective_target_temperature` attribute. It is left out while
+the zone is off or `Z{n}Status` is `off` or `ventilation`. Some controllers leave
+`Z{n}DayTemp` empty: then the effective target takes its place.
 
 ## Water heater
 

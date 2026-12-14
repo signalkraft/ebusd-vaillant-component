@@ -87,6 +87,9 @@ def _entity_sig(e: DiscoveredEntity) -> tuple:
             e.cooling_end is not None,
             e.cooling,
             e.mode_vocab,
+            e.has_zone_status,
+            e.effective_target is not None,
+            e.sf_mode is not None,
         )
     if isinstance(e, DiscoveredWaterHeater):
         return (
@@ -335,6 +338,9 @@ class EbusdCoordinator:
                     entity.quick_veto_duration,
                     entity.quick_veto_end_date,
                     entity.quick_veto_end_time,
+                    entity.zone_status if entity.has_zone_status else None,
+                    entity.effective_target,
+                    entity.sf_mode,
                     entity.run_data_status,
                     entity.hc_status,
                     entity.mode_cooling,

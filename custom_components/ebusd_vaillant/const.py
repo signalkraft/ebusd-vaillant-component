@@ -64,6 +64,44 @@ COOLING_DISABLED = "disabled"
 COOLING_OPTIONS = [COOLING_AUTO, COOLING_ENABLED, COOLING_DISABLED]
 DEFAULT_COOLING = COOLING_AUTO
 
+# Z{n}Status values of the newer controller definitions (Values_zonestatus3).
+# When a zone reports one of them it decides the Boost/Away presets, instead of
+# the quick veto and holiday dates.
+ZONE_STATUS_VALUES = frozenset({"auto", "ventilation", "veto", "holidayaway", "load", "off"})
+ZONE_STATUS_BOOST = "veto"
+ZONE_STATUS_AWAY = "holidayaway"
+# Z{n}SFMode (special function) value of an active quick veto; "auto" = none.
+# Writing "auto" ends a quick veto right away.
+ZONE_SF_MODE_VETO = "veto"
+ZONE_SF_MODE_NONE = "auto"
+# Zone states in which the zone does not heat, whatever its target says.
+ZONE_STATUS_PAUSED = frozenset({"off", "ventilation"})
+
+
+def zone_status(value: object) -> str | None:
+    """Return a recognised Z{n}Status value, or None."""
+    text = str(value).strip().lower() if value is not None else ""
+    return text if text in ZONE_STATUS_VALUES else None
+
+
+def zone_boost(status: str | None, sf_mode: str | None) -> bool | None:
+    """Whether a quick veto runs, from Z{n}Status or Z{n}SFMode; None when unknown.
+
+    Both beat the quick veto end date and time, which the controller leaves at
+    their old values when a quick veto is ended early.
+    """
+    if status is not None:
+        return status == ZONE_STATUS_BOOST
+    if sf_mode is not None:
+        return sf_mode == ZONE_SF_MODE_VETO
+    return None
+
+
+def zone_away(status: str | None) -> bool | None:
+    """Whether the zone is on holiday, from Z{n}Status; None when unknown."""
+    return None if status is None else status == ZONE_STATUS_AWAY
+
+
 # ebusd → HA water heater operation modes (HwcOpMode), per vocabulary
 HWC_OPERATION_MODES = {
     MODE_VOCAB_DAY: ["auto", "day", "off"],

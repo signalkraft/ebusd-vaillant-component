@@ -60,6 +60,15 @@ class DiscoveredClimate:
     quick_veto_end_date: TopicConfig | None = None
     quick_veto_end_time: TopicConfig | None = None
     has_quick_veto: bool = False
+    zone: int = 1
+    # Z{n}Status (newer definitions): veto, holidayaway, off, ...; always set to the
+    # canonical topic, has_zone_status tells whether ebusd published it.
+    zone_status: TopicConfig | None = None
+    has_zone_status: bool = False
+    # Z{n}ActualRoomTempDesired / Z{n}TempDesired: the target the zone works with now.
+    effective_target: TopicConfig | None = None
+    # Z{n}SFMode: "veto" while a quick veto runs; writing "auto" ends it.
+    sf_mode: TopicConfig | None = None
     run_data_status: TopicConfig | None = None
     # Status01.pumpstate of the heat pump: current compressor state (see heat_pump_activity).
     compressor_state: TopicConfig | None = None
@@ -861,6 +870,9 @@ _ROLE_PATTERNS: dict[str, list[str]] = {
         "z{n}HolidayEndDate",
     ],
     "zone_quick_veto_temp": ["Z{n}QuickVetoTemp"],
+    "zone_status": ["Z{n}Status"],
+    "zone_sf_mode": ["Z{n}SFMode"],
+    "zone_effective_target": ["Z{n}ActualRoomTempDesired", "Z{n}TempDesired"],
     "zone_quick_veto_duration": ["Z{n}QuickVetoDuration"],
     "zone_quick_veto_end_date": ["Z{n}QuickVetoEndDate"],
     "zone_quick_veto_end_time": ["Z{n}QuickVetoEndTime"],
@@ -1372,6 +1384,13 @@ def _analyze(
             # definitions; prefer Z{n}ManualTemp when the controller speaks "manual".
             if _vocab == MODE_VOCAB_MANUAL and f"Z{zone}ManualTemp" in msgs:
                 day_key = f"Z{zone}ManualTemp"
+            eff_key = _resolve_key(msgs, "zone_effective_target", n=zone)
+            if eff_key and not _is_number(_get(msgs[eff_key], _infer_field(msgs[eff_key]))):
+                eff_key = None
+            if day_key is None and eff_key is not None:
+                # Some controllers leave Z{n}DayTemp empty (ebusd publishes nothing):
+                # show the effective target instead. Setting it starts a quick veto.
+                day_key = eff_key
             cooling_key = _resolve_key(msgs, "zone_cooling_temp", n=zone)
             night_key = _resolve_key(msgs, "zone_night_temp", n=zone)
             if not cooling:
@@ -1473,6 +1492,28 @@ def _analyze(
             )
             has_quick_veto = bool(qv_temp_key or qv_dur_key or qv_ed_key or qv_et_key)
 
+            zs_key = _resolve_key(msgs, "zone_status", n=zone)
+            zone_status_cfg = _topic_config(
+                prefix,
+                device_id,
+                zs_key or f"Z{zone}Status",
+                _infer_field(msgs[zs_key]) if zs_key else "value.value",
+                writable=False,
+            )
+            sf_key = _resolve_key(msgs, "zone_sf_mode", n=zone)
+            zone_sf_mode = (
+                _topic_config(prefix, device_id, sf_key, _infer_field(msgs[sf_key]))
+                if sf_key
+                else None
+            )
+            effective_target = (
+                _topic_config(
+                    prefix, device_id, eff_key, _infer_field(msgs[eff_key]), writable=False
+                )
+                if eff_key
+                else None
+            )
+
             hc_status_key, hc_status_field = _find_nested(msgs, "hc_status", n=zone)
             hc_status_cfg = (
                 _topic_config(prefix, device_id, hc_status_key, hc_status_field, writable=False)
@@ -1520,6 +1561,11 @@ def _analyze(
                     quick_veto_end_date=quick_veto_end_date,
                     quick_veto_end_time=quick_veto_end_time,
                     has_quick_veto=has_quick_veto,
+                    zone=zone,
+                    zone_status=zone_status_cfg,
+                    has_zone_status=zs_key is not None,
+                    effective_target=effective_target,
+                    sf_mode=zone_sf_mode,
                     run_data_status=run_data_status_cfg,
                     compressor_state=compressor_state_cfg,
                     hc_status=hc_status_cfg,

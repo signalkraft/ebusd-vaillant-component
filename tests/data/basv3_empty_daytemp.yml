@@ -1,0 +1,43 @@
+# sensoCOMFORT VRC 720 (BASV3, SW0760 HW7304) + aroTHERM (HMU00), read with older
+# definitions: Z1DayTemp comes back empty, so ebusd publishes nothing for it.
+# From the ebusctl dump in issue #20.
+ebusd/basv:
+    DisplayedOutsideTemp: 6.56641
+    Hc1CircuitType: mixer
+    Hc1FlowTemp: 24.5
+    Hc1MaxFlowTempDesired: 40
+    Hc1MinFlowTempDesired: 15
+    Hc1Status: 1
+    HwcHolidayEndPeriod: "01.01.2019"
+    HwcHolidayStartPeriod: "01.01.2019"
+    HwcOpMode: auto
+    HwcSFMode: auto
+    HwcStorageTemp: 42.5
+    HwcTempDesired: 55
+    OutsideTempAvg: 3.71484
+    WaterPressure: 1.6
+    Z1ActualRoomTempDesired: 15
+    Z1CoolingTemp: 24
+    Z1HolidayEndPeriod: "01.01.2019"
+    Z1HolidayStartPeriod: "01.01.2019"
+    Z1NightTemp: 15
+    Z1OpMode: auto
+    Z1OpModeCooling: auto
+    Z1QuickVetoTemp: 21
+    Z1RoomTemp: 21.5625
+    Z1RoomZoneMapping: VRC700
+    Z1SFMode: auto
+ebusd/hmu:
+    CopHwc: 3.0
+ebusd/scan.08:
+    "":
+        MF: Vaillant
+        ID: HMU00
+        SW: "0902"
+        HW: "5103"
+ebusd/scan.15:
+    "":
+        MF: Vaillant
+        ID: BASV3
+        SW: "0760"
+        HW: "7304"
