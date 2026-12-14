@@ -48,10 +48,10 @@ are passed through directly.  When `HwcSFMode` is available, an additional
 ## Supported device names
 
 Entity discovery works for any circuit that publishes the expected messages.
-At startup the integration primes a list of common circuit names, including
-`ctlv2`, `ctlv3`, `hmu`, `hmux0`, `hmu0`, `bai`, `bai00`, `700`, `720`,
-`vr_70`, `vr_71`, `vwz` and `vwzio`. Additional circuit names are primed
-automatically as soon as ebusd publishes any message for them.
+At startup the integration reads a few typical messages of common circuit
+names once, including `ctlv2`, `ctlv3`, `hmu`, `hmux0`, `hmu0`, `bai`, `bai00`,
+`700`, `720`, `vr_70`, `vr_71`, `vwz` and `vwzio`. Additional circuit names are
+read automatically as soon as ebusd publishes any message for them.
 
 ebusd only publishes a message after something requested it, so after ebusd
 restarts it knows no values. For each circuit ebusd publishes messages for, the
@@ -83,6 +83,7 @@ Climate entities are created for each heating zone that has both a
 | `Z{n}OpMode` | `value.value` | read/write | HVAC mode (heating) |
 | `Z{n}OpModeCooling` | `value.value` | read/write | HVAC mode `cool` (manual cooling) |
 | `Z{n}RoomTemp` | `value.value` | read | Current temperature |
+| `RunDataStatuscode`, `Status01` (heat pump) | `value.value`, `pumpstate.value` | read | `hvac_action`, see [heat pump activity](entities.md#heat-pump-activity) |
 | `Z{n}RoomHumidity` / `z{n}RoomHumidity` | `value.value` | read | Room humidity sensor |
 | `Z{n}DayTemp` | `value.value` | read/write | Target temperature (or low in range mode) |
 | `Z{n}NightTemp` | `value.value` | read/write | Target temperature low |
@@ -138,6 +139,7 @@ are present.
 | `HwcStorageTempBottom` | `value.value` | read | Current temperature (fallback) |
 | `HwcStorageTempTop` | `value.value` | read | Current temperature (fallback) |
 | `HwcSFMode` | `value.value` | read/write | Boost operation mode (`auto`, `load`) |
+| `RunDataStatuscode`, `Status01` (heat pump) | `value.value`, `pumpstate.value` | read | Attribute `heating` (cylinder loading) |
 | `HwcHolidayStartPeriod` | `value.value` | read/write | Away mode start |
 | `HwcHolidayEndPeriod` | `value.value` | read/write | Away mode end |
 
@@ -166,3 +168,26 @@ A pressure sensor entity is created when `WaterPressure` is present.
 | MQTT message | Field | Access | HA control / attribute |
 |---|---|---|---|
 | `WaterPressure` | `value.value` | read | Native value (unit: bar) |
+
+## Heat pump sensors and faults
+
+See [Entities](entities.md#heat-pump-sensors) for the full list. Single-value
+messages are read from `value.value`; values of `Status01` (flow temperature
+`temp`, return temperature `temp_1`, compressor state `pumpstate`) and the
+five slots of `Currenterror` (`error`, `error_1`, ...) from their named fields.
+
+## Poll priorities
+
+ebusd only keeps a value current when something asks it to poll the message.
+The integration sends `?N` to `{prefix}/{device}/{message}/get` once per
+message (again after ebusd restarts, detected from `global/uptime`):
+
+| Priority | Messages |
+|---|---|
+| `?1` | Values of climate, water heater, number and switch entities, live sensor values (status, compressor speed and modulation, air inlet temperature, pump power, flow) |
+| `?5` | Counters (`RunStats*`), `Status01` and `Currenterror`. The system controller and the VR 921 gateway read the last two on their own, so ebusd mostly updates them from bus traffic |
+| none | Sensors disabled by default, until you enable them |
+
+ebusd polls one message per poll interval (`--pollinterval`, default 5 s);
+priority `N` is polled every `N`th round. Systems with many entities may want a
+shorter interval.

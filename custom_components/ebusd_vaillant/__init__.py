@@ -28,7 +28,15 @@ from .services import async_register_services, async_unregister_services
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["climate", "datetime", "number", "sensor", "switch", "water_heater"]
+PLATFORMS = [
+    "binary_sensor",
+    "climate",
+    "datetime",
+    "number",
+    "sensor",
+    "switch",
+    "water_heater",
+]
 SERVICE_DUMP_MQTT = "dump_mqtt_values"
 SERVICE_RECORD_TOPIC = "record_topic_changes"
 

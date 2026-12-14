@@ -35,6 +35,7 @@ from .const import (
     EBUSD_TO_HA_HVAC,
     HA_TO_EBUSD_COOLING,
     HA_TO_EBUSD_HVAC,
+    heat_pump_activity,
 )
 from .coordinator import EbusdCoordinator
 from .device import build_device_info
@@ -146,6 +147,7 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
         self._cooling_mode: str | None = None
 
         self._run_data_statuscode: str | None = None
+        self._compressor_state: str | None = None
         self._hc_statuscode: str | None = None
 
         features = (
@@ -188,6 +190,8 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             )
         if self._config.run_data_status:
             await self._subscribe(self._config.run_data_status, self._handle_run_data_statuscode)
+        if self._config.compressor_state:
+            await self._subscribe(self._config.compressor_state, self._handle_compressor_state)
         if self._config.hc_status:
             await self._subscribe(self._config.hc_status, self._handle_hc_statuscode)
 
@@ -223,6 +227,11 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             val = coordinator.get_current_value(config.run_data_status)
             if val is not None:
                 self._handle_run_data_statuscode(val)
+        if config.compressor_state and not self._config.compressor_state:
+            await self._subscribe(config.compressor_state, self._handle_compressor_state)
+            val = coordinator.get_current_value(config.compressor_state)
+            if val is not None:
+                self._handle_compressor_state(val)
         if config.hc_status and not self._config.hc_status:
             await self._subscribe(config.hc_status, self._handle_hc_statuscode)
             val = coordinator.get_current_value(config.hc_status)
@@ -254,12 +263,13 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
 
     @callback
     def _determine_hvac_action(self) -> HVACAction:
-        """Derive hvac_action from current mode, run data status, and per-zone Hc{n}Status."""
+        """Derive hvac_action from current mode, heat pump state, and per-zone Hc{n}Status."""
         if self._attr_hvac_mode == HVACMode.OFF:
             return HVACAction.OFF
 
-        global_heating = self._run_data_statuscode in _STAT_HVAC_ACTION_HEATING
-        global_cooling = self._run_data_statuscode in _STAT_HVAC_ACTION_COOLING
+        global_heating, global_cooling = heat_pump_activity(
+            self._compressor_state, self._run_data_statuscode
+        )
 
         if self._hc_statuscode is not None:
             # Hc{n}Status=1 means this circuit is contributing; 0 means idle for this zone
@@ -276,6 +286,10 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
             if global_cooling:
                 return HVACAction.COOLING
 
+        if self._run_data_statuscode is not None or self._compressor_state is not None:
+            # The heat pump reports its state, and it neither heats nor cools the zones.
+            return HVACAction.IDLE
+        # No heat pump state known: guess from the mode.
         if self._attr_hvac_mode == HVACMode.HEAT:
             return HVACAction.HEATING
         if self._attr_hvac_mode == HVACMode.COOL:
@@ -317,6 +331,11 @@ class EbusdClimateEntity(NativeTemperatureMixin, ClimateEntity):
     @callback
     def _handle_run_data_statuscode(self, value: Any) -> None:
         self._run_data_statuscode = str(value)
+        self._attr_hvac_action = self._determine_hvac_action()
+
+    @callback
+    def _handle_compressor_state(self, value: Any) -> None:
+        self._compressor_state = str(value)
         self._attr_hvac_action = self._determine_hvac_action()
 
     @callback

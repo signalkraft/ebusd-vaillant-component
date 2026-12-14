@@ -79,6 +79,49 @@ _STAT_HVAC_ACTION_COOLING = frozenset(
     }
 )
 
+# RunDataStatuscode values while the heat pump loads the hot water cylinder.
+_STAT_HWC_ACTIVE = frozenset({"hwc_compressor_active", "hwc_immersion_heater_active"})
+
+
+def heat_pump_activity(compressor_state: str | None, status: str | None) -> tuple[bool, bool]:
+    """Return (heating, cooling) for the zones of a heat pump.
+
+    *compressor_state* is ``Status01.pumpstate`` (off/on/overrun/hwc). The system
+    controller reads it every few seconds, so it is current, while the polled
+    *status* (``RunDataStatuscode``) can be minutes old. The compressor state
+    decides whether the heat pump heats; the status code tells heating from
+    cooling and covers the backup heater, which runs without the compressor.
+    Without a compressor state, the status code alone decides.
+    """
+    if compressor_state is None:
+        return status in _STAT_HVAC_ACTION_HEATING, status in _STAT_HVAC_ACTION_COOLING
+    if compressor_state == "hwc":
+        # The compressor loads the hot water cylinder; the zones get nothing.
+        return False, False
+    cooling = status in _STAT_HVAC_ACTION_COOLING
+    heating = not cooling and (
+        compressor_state == "on"
+        or (compressor_state == "overrun" and status in _STAT_HVAC_ACTION_HEATING)
+        or status == "heat_immersion_heater_active"
+    )
+    return heating, cooling
+
+
+def hwc_loading(compressor_state: str | None, status: str | None) -> bool | None:
+    """Return whether the heat pump loads the hot water cylinder, None when unknown.
+
+    Same sources as heat_pump_activity(): the compressor state when known, the
+    status code for the backup heater and as fallback.
+    """
+    if compressor_state == "hwc" or status == "hwc_immersion_heater_active":
+        return True
+    if compressor_state is not None:
+        return False
+    if status is None:
+        return None
+    return status in _STAT_HWC_ACTIVE
+
+
 # Common ebusd device names to probe for discovery priming.
 # Sending ?1 to these names is harmless (unknown names are silently ignored).
 # Additional names are primed on demand as soon as ebusd publishes anything
@@ -148,7 +191,7 @@ DEVICE_TYPE_LABELS: dict[str, str] = {
 }
 
 # Minimal topic set needed to trigger entity discovery in _analyze().
-# Once entities are discovered, full priming kicks in via _prime_values().
+# Once entities are discovered, their messages get a poll priority via _prime_values().
 _DISCOVERY_TOPICS_HWC = ["HwcOpMode", "HwcTempDesired"]
 _DISCOVERY_TOPICS_PRESSURE = ["WaterPressure"]
 _DISCOVERY_TOPICS_ZONE = ["Z{n}OpMode", "Z{n}RoomTemp"]
@@ -157,3 +200,69 @@ _DISCOVERY_TOPICS_HC = [
     "Hc{n}MinCoolTempDesired",
     "Hc{n}MinCoolingTempDesired",
 ]
+
+# ebusd poll priorities sent with ?N to a message's /get topic. ebusd polls one
+# message per poll interval (default 5 s); priority N is polled every Nth round.
+POLL_PRIORITY_LIVE = 1
+POLL_PRIORITY_SLOW = 5
+
+# ebusd Values_hmucode (RunDataStatuscode), in the order of the ebusd definition.
+HMU_STATUS_CODES: tuple[str, ...] = (
+    "frost_protect",
+    "standby",
+    "heat_compressor_shutdown",
+    "heat_compressor_blocked",
+    "heat_prerun",
+    "heat_compressor_active",
+    "heat_overrun",
+    "cool_compressor_shutdown",
+    "cool_compressor_blocked",
+    "cool_prerun",
+    "cool_compressor_active",
+    "cool_overrun",
+    "heat_immersion_heater_active",
+    "hwc_compressor_blocked",
+    "hwc_prerun",
+    "hwc_compressor_active",
+    "hwc_immersion_heater_active",
+    "hwc_overrun",
+    "heat_immersion_heater_shutdown",
+    "heat_immersion_heater_blocked",
+    "hwc_immersion_heater_shutdown",
+    "hwc_immersion_heater_blocked",
+    "air_purging_program_active",
+    "compressor_oil_heating_active",
+    "fan1_blocked",
+    "fan1_airinlet_too_high",
+    "fan1_airinlet_too_low",
+    "fan2_blocked",
+    "building_circuit_flow_too_low",
+    "building_circuit_pump_fault",
+    "frequency_converter_fault_compressor",
+    "frequency_converter_fault_mains_voltage",
+    "frequency_converter_fault_overheating",
+    "deicing_time_too_long",
+    "deicing_flow_temp_too_low",
+    "compressor_outlet_temp_too_high",
+    "hot_gas_temp_switch_open",
+    "fan1_wind",
+    "fan2_wind",
+    "current_limt_active",
+    "high_pressure_switch_open",
+    "compressor_outlet_temp_too_high_1",
+    "evaporation_temp_too_low",
+    "condensation_temp_too_low",
+    "evaporation_temp_too_high",
+    "condensation_temp_too_high",
+    "building_circuit_return_temp_too_low",
+    "building_circuit_return_temp_too_high",
+    "immersion_heater_flow_temp_too_high",
+    "deicing_active",
+    "frequency_converter_fault",
+    "connection_fault_frequency_converter",
+    "four_port_valve_position_fault",
+)
+
+# ebusd Values_pumpstate (Status01.pumpstate). On a heat pump: on = compressor
+# on for heating, hwc = compressor on for hot water (cylinder loading).
+PUMP_STATES: tuple[str, ...] = ("off", "on", "overrun", "hwc")

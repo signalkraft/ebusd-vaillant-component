@@ -172,3 +172,6 @@ docker/config
 
 # Downloaded ebusd configuration snapshot
 ebusd-configuration/
+
+# EU Data Act export (contains serial numbers) and its eBUS inventory, local only
+data-act/

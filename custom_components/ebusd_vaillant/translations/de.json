@@ -1,11 +1,115 @@
 {
   "entity": {
+    "binary_sensor": {
+      "hwc_loading": {
+        "name": "Speicherladung"
+      }
+    },
+    "sensor": {
+      "heat_pump_status": {
+        "name": "Wärmepumpenstatus",
+        "state": {
+          "frost_protect": "Frostschutz",
+          "standby": "Standby",
+          "heat_compressor_shutdown": "Heizen: Kompressor abgeschaltet",
+          "heat_compressor_blocked": "Heizen: Kompressor gesperrt",
+          "heat_prerun": "Heizen: Vorlauf",
+          "heat_compressor_active": "Heizen: Kompressor aktiv",
+          "heat_overrun": "Heizen: Nachlauf",
+          "cool_compressor_shutdown": "Kühlen: Kompressor abgeschaltet",
+          "cool_compressor_blocked": "Kühlen: Kompressor gesperrt",
+          "cool_prerun": "Kühlen: Vorlauf",
+          "cool_compressor_active": "Kühlen: Kompressor aktiv",
+          "cool_overrun": "Kühlen: Nachlauf",
+          "heat_immersion_heater_active": "Heizen: Zusatzheizung aktiv",
+          "hwc_compressor_blocked": "Warmwasser: Kompressor gesperrt",
+          "hwc_prerun": "Warmwasser: Vorlauf",
+          "hwc_compressor_active": "Warmwasser: Kompressor aktiv",
+          "hwc_immersion_heater_active": "Warmwasser: Zusatzheizung aktiv",
+          "hwc_overrun": "Warmwasser: Nachlauf",
+          "heat_immersion_heater_shutdown": "Heizen: Zusatzheizung abgeschaltet",
+          "heat_immersion_heater_blocked": "Heizen: Zusatzheizung gesperrt",
+          "hwc_immersion_heater_shutdown": "Warmwasser: Zusatzheizung abgeschaltet",
+          "hwc_immersion_heater_blocked": "Warmwasser: Zusatzheizung gesperrt",
+          "air_purging_program_active": "Entlüftungsprogramm aktiv",
+          "compressor_oil_heating_active": "Kompressor-Ölheizung aktiv",
+          "fan1_blocked": "Ventilator 1 blockiert",
+          "fan1_airinlet_too_high": "Ventilator 1: Lufteintrittstemperatur zu hoch",
+          "fan1_airinlet_too_low": "Ventilator 1: Lufteintrittstemperatur zu niedrig",
+          "fan2_blocked": "Ventilator 2 blockiert",
+          "building_circuit_flow_too_low": "Durchfluss Gebäudekreis zu gering",
+          "building_circuit_pump_fault": "Störung Gebäudekreispumpe",
+          "frequency_converter_fault_compressor": "Störung Inverter: Kompressor",
+          "frequency_converter_fault_mains_voltage": "Störung Inverter: Netzspannung",
+          "frequency_converter_fault_overheating": "Störung Inverter: Überhitzung",
+          "deicing_time_too_long": "Abtauzeit zu lang",
+          "deicing_flow_temp_too_low": "Abtauen: Vorlauftemperatur zu niedrig",
+          "compressor_outlet_temp_too_high": "Kompressor-Austrittstemperatur zu hoch",
+          "hot_gas_temp_switch_open": "Heißgasthermostat offen",
+          "fan1_wind": "Ventilator 1: Wind",
+          "fan2_wind": "Ventilator 2: Wind",
+          "current_limt_active": "Strombegrenzung aktiv",
+          "high_pressure_switch_open": "Hochdruckschalter offen",
+          "compressor_outlet_temp_too_high_1": "Kompressor-Austrittstemperatur zu hoch (2)",
+          "evaporation_temp_too_low": "Verdampfungstemperatur zu niedrig",
+          "condensation_temp_too_low": "Kondensationstemperatur zu niedrig",
+          "evaporation_temp_too_high": "Verdampfungstemperatur zu hoch",
+          "condensation_temp_too_high": "Kondensationstemperatur zu hoch",
+          "building_circuit_return_temp_too_low": "Rücklauftemperatur Gebäudekreis zu niedrig",
+          "building_circuit_return_temp_too_high": "Rücklauftemperatur Gebäudekreis zu hoch",
+          "immersion_heater_flow_temp_too_high": "Vorlauftemperatur Zusatzheizung zu hoch",
+          "deicing_active": "Abtauen",
+          "frequency_converter_fault": "Störung Inverter",
+          "connection_fault_frequency_converter": "Verbindungsstörung Inverter",
+          "four_port_valve_position_fault": "Stellungsfehler 4-Wege-Ventil"
+        }
+      },
+      "compressor_state": {
+        "name": "Kompressorzustand",
+        "state": {
+          "off": "Aus",
+          "on": "Heizen",
+          "overrun": "Nachlauf",
+          "hwc": "Warmwasser"
+        }
+      },
+      "compressor_speed": {
+        "name": "Kompressordrehzahl"
+      },
+      "compressor_modulation": {
+        "name": "Kompressormodulation"
+      },
+      "building_pump_power": {
+        "name": "Leistung Gebäudekreispumpe"
+      },
+      "fan_speed": {
+        "name": "Ventilatordrehzahl"
+      },
+      "eev_position": {
+        "name": "Position Expansionsventil"
+      },
+      "energy_integral": {
+        "name": "Energieintegral"
+      },
+      "starts": {
+        "name": "Starts"
+      }
+    },
     "water_heater": {
       "ebusd_water_heater": {
         "state": {
           "auto": "Auto",
           "day": "Manuell",
           "boost": "Boost"
+        },
+        "state_attributes": {
+          "heating": {
+            "name": "Heizt",
+            "state": {
+              "true": "Ja",
+              "false": "Nein"
+            }
+          }
         }
       }
     }

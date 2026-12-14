@@ -32,11 +32,14 @@ from .const import (
     DEFAULT_ZONES_WITH_TEMP_ONLY,
     DISCOVERY_DEVICE_NAMES,
     META_DEVICE_NAMES,
+    POLL_PRIORITY_LIVE,
+    POLL_PRIORITY_SLOW,
 )
 from .discovery import (
     DiscoveredClimate,
     DiscoveredCoolTempLimit,
     DiscoveredFlowTempRange,
+    DiscoveredHwcLoading,
     DiscoveredSensor,
     DiscoveredWaterHeater,
     TopicConfig,
@@ -48,10 +51,12 @@ from .discovery import (
 
 _LOGGER = logging.getLogger(__name__)
 
-DiscoveredEntity = DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor
+DiscoveredEntity = (
+    DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor | DiscoveredHwcLoading
+)
 
 
-def _entity_sig(e: DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor) -> tuple:
+def _entity_sig(e: DiscoveredEntity) -> tuple:
     """Return a signature tuple that changes when an entity gains new topic configuration."""
     if isinstance(e, DiscoveredClimate):
         return (
@@ -62,6 +67,7 @@ def _entity_sig(e: DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor)
             e.holiday_start_time is not None,
             e.holiday_end_time is not None,
             e.run_data_status is not None,
+            e.compressor_state is not None,
             e.hc_status is not None,
             e.mode_cooling is not None,
             e.cooling_start is not None,
@@ -76,7 +82,14 @@ def _entity_sig(e: DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor)
             e.holiday_start_time is not None,
             e.holiday_end_time is not None,
             e.sf_mode is not None,
+            e.run_data_status is not None,
+            e.compressor_state is not None,
         )
+    if isinstance(e, DiscoveredHwcLoading):
+        return (e.key, e.run_data_status is not None, e.compressor_state is not None)
+    if isinstance(e, DiscoveredSensor):
+        # Several devices can have a sensor of the same name (e.g. Fault).
+        return (e.key, e.name)
     return (e.name,)
 
 
@@ -101,6 +114,10 @@ class EbusdCoordinator:
         self._stopping: bool = False
         self._primed_devices: set[str] = set()
         self._candidates_read_devices: set[str] = set()
+        # Topics that already got their poll priority. ebusd keeps it until it
+        # restarts, and every ?1 makes ebusd read the message right away.
+        self._primed_topics: dict[str, int] = {}
+        self._ebusd_uptime: float | None = None
 
     async def async_start(self) -> None:
         self._unsub = await mqtt.async_subscribe(
@@ -145,7 +162,7 @@ class EbusdCoordinator:
         for topic in self._discovery_topics(device, max_zones):
             if self._stopping:
                 return
-            await mqtt.async_publish(self._hass, topic + "/get", "?1")
+            await mqtt.async_publish(self._hass, topic + "/get", "")
 
     async def _read_candidates(self, device: str) -> None:
         """Ask ebusd once for every message discovery can use on *device*.
@@ -163,11 +180,13 @@ class EbusdCoordinator:
             await mqtt.async_publish(self._hass, f"{self._prefix}/{device}/{name}/get", "")
 
     async def _discovery_prime(self) -> None:
-        """Publish ?1 to minimal discovery topics for common device names.
+        """Read minimal discovery topics for common device names once.
 
         Triggers ebusd to publish the few values needed for _analyze() to
         discover entities.  Unknown devices/topics are silently ignored.
-        Once entities are discovered, _prime_values() handles the full set.
+        A plain read, not a poll priority: that would make ebusd poll messages
+        of zones and circuits that don't exist.  Once entities are discovered,
+        _prime_values() gives their messages a poll priority.
         """
         max_zones = self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES)
         topics: list[str] = []
@@ -178,7 +197,7 @@ class EbusdCoordinator:
         for topic in topics:
             if self._stopping:
                 return
-            await mqtt.async_publish(self._hass, topic + "/get", "?1")
+            await mqtt.async_publish(self._hass, topic + "/get", "")
 
     def async_stop(self) -> None:
         self._stopping = True
@@ -214,27 +233,35 @@ class EbusdCoordinator:
     def add_listener(self, listener: Listener) -> None:
         """Register a listener. Fires immediately with current state, then on each new discovery."""
         self._listeners.append(listener)
-        entities = _analyze(
-            self._by_device,
-            self._prefix,
-            self._display_name,
-            max_zones=self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES),
-            zones_with_temp_only=self._entry.options.get(
-                CONF_ZONES_WITH_TEMP_ONLY, DEFAULT_ZONES_WITH_TEMP_ONLY
-            ),
-            cooling_mode=self._entry.options.get(CONF_COOLING, DEFAULT_COOLING),
-        )
+        entities = self._analyze()
         if entities:
             listener(entities)
-            if self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
-                self._schedule_task(self._prime_values(entities), "ebusd prime values")
+            self._schedule_prime_values(entities)
 
-    def _collect_read_topics(self, entities: list[DiscoveredEntity]) -> set[str]:
-        """Collect all unique read topics from discovered entities."""
-        topics: set[str] = set()
+    def _collect_read_topics(self, entities: list[DiscoveredEntity]) -> dict[str, int]:
+        """Collect the read topics of discovered entities with their poll priority.
+
+        Sensors disabled by default are left out: they ask for their poll
+        priority themselves once a user enables them.  A topic used by several
+        entities gets the highest priority (lowest number) among them.
+        """
+        topics: dict[str, int] = {}
+
+        def _add(topic: str, priority: int) -> None:
+            topics[topic] = min(priority, topics.get(topic, priority))
+
         for entity in entities:
             if isinstance(entity, DiscoveredSensor):
-                topics.add(entity.topic.read_topic)
+                if entity.enabled_default:
+                    _add(entity.topic.read_topic, entity.poll_priority)
+                continue
+            # Status01 (compressor state) is read by the system controller anyway.
+            compressor_state = getattr(entity, "compressor_state", None)
+            if compressor_state is not None:
+                _add(compressor_state.read_topic, POLL_PRIORITY_SLOW)
+            if isinstance(entity, DiscoveredHwcLoading):
+                if entity.run_data_status is not None:
+                    _add(entity.run_data_status.read_topic, POLL_PRIORITY_LIVE)
                 continue
             if isinstance(entity, DiscoveredWaterHeater):
                 topic_attrs = [
@@ -246,6 +273,7 @@ class EbusdCoordinator:
                     entity.holiday_end,
                     entity.holiday_start_time,
                     entity.holiday_end_time,
+                    entity.run_data_status,
                 ]
             elif isinstance(entity, DiscoveredFlowTempRange):
                 topic_attrs = [
@@ -282,18 +310,77 @@ class EbusdCoordinator:
                 ]
             for cfg in topic_attrs:
                 if cfg is not None:
-                    topics.add(cfg.read_topic)
+                    _add(cfg.read_topic, POLL_PRIORITY_LIVE)
         return topics
 
-    async def _prime_values(self, entities: list[DiscoveredEntity]) -> None:
-        """Publish ?1 to /get topics to prime polling priority for all known values."""
-        topics = self._collect_read_topics(entities)
-        for topic in topics:
+    def _schedule_prime_values(self, entities: list[DiscoveredEntity]) -> None:
+        """Give the read topics of *entities* a poll priority, each topic only once.
+
+        Discovery reports the full entity set on every change, so without this
+        every change would request all values again.
+        """
+        if not self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
+            return
+        topics = {
+            topic: priority
+            for topic, priority in sorted(self._collect_read_topics(entities).items())
+            if priority < self._primed_topics.get(topic, priority + 1)
+        }
+        if not topics:
+            return
+        self._primed_topics.update(topics)
+        self._schedule_task(self._prime_values(topics), "ebusd prime values")
+
+    def prime_topic(self, topic: str, priority: int) -> None:
+        """Give one read topic a poll priority, e.g. when a user enables a sensor."""
+        if not self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
+            return
+        if priority >= self._primed_topics.get(topic, priority + 1):
+            return
+        self._primed_topics[topic] = priority
+        self._schedule_task(self._prime_values({topic: priority}), "ebusd prime value")
+
+    async def _prime_values(self, topics: dict[str, int]) -> None:
+        """Publish ?N (the poll priority) to the /get topic of each read topic."""
+        for topic, priority in topics.items():
             if self._stopping:
                 return
             get_topic = f"{topic}/get"
-            _LOGGER.debug("Priming value: %s", get_topic)
-            await mqtt.async_publish(self._hass, get_topic, "?1")
+            _LOGGER.debug("Priming value: %s (priority %d)", get_topic, priority)
+            await mqtt.async_publish(self._hass, get_topic, f"?{priority}")
+
+    def _handle_uptime(self, payload: bytes | str) -> None:
+        """Detect an ebusd restart: it forgets poll priorities and known values.
+
+        After a restart the uptime starts again from zero, so prime every
+        discovered entity again and read the candidates of each device once more.
+        """
+        try:
+            uptime = float(json.loads(payload))
+        except TypeError, ValueError:
+            return
+        restarted = self._ebusd_uptime is not None and uptime < self._ebusd_uptime
+        self._ebusd_uptime = uptime
+        if not restarted:
+            return
+        _LOGGER.info("ebusd restarted, requesting values again")
+        self._primed_topics.clear()
+        self._candidates_read_devices.clear()
+        entities = self._analyze()
+        if entities:
+            self._schedule_prime_values(entities)
+
+    def _analyze(self) -> list[DiscoveredEntity]:
+        return _analyze(
+            self._by_device,
+            self._prefix,
+            self._display_name,
+            max_zones=self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES),
+            zones_with_temp_only=self._entry.options.get(
+                CONF_ZONES_WITH_TEMP_ONLY, DEFAULT_ZONES_WITH_TEMP_ONLY
+            ),
+            cooling_mode=self._entry.options.get(CONF_COOLING, DEFAULT_COOLING),
+        )
 
     @callback
     def _handle_message(self, msg: mqtt.ReceiveMessage) -> None:
@@ -301,12 +388,21 @@ class EbusdCoordinator:
         if len(parts) < 3:
             return
         device, msg_name = parts[1], parts[2]
-        if msg.topic.endswith(("/get", "/set")) or device.lower() == "global":
+        if msg.topic.endswith(("/get", "/set")):
+            return
+        if device.lower() == "global":
+            if msg_name == "uptime":
+                self._handle_uptime(msg.payload)
             return
 
         # ebusd may use a circuit name we did not anticipate (e.g. "700").
         # Prime that device once as soon as anything appears for it.
-        if device not in self._primed_devices and device.lower() not in META_DEVICE_NAMES:
+        if (
+            device not in self._primed_devices
+            and device.lower() not in META_DEVICE_NAMES
+            and not device.lower().startswith("scan.")
+            and self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES)
+        ):
             self._primed_devices.add(device)
             self._schedule_task(self._prime_device(device), f"ebusd prime {device}")
 
@@ -331,16 +427,7 @@ class EbusdCoordinator:
             return  # unchanged  -  skip re-analysis
 
         device_msgs[msg_name] = payload
-        entities = _analyze(
-            self._by_device,
-            self._prefix,
-            self._display_name,
-            max_zones=self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES),
-            zones_with_temp_only=self._entry.options.get(
-                CONF_ZONES_WITH_TEMP_ONLY, DEFAULT_ZONES_WITH_TEMP_ONLY
-            ),
-            cooling_mode=self._entry.options.get(CONF_COOLING, DEFAULT_COOLING),
-        )
+        entities = self._analyze()
         new_sigs = frozenset(_entity_sig(e) for e in entities)
         if new_sigs == self._known_entity_sigs:
             return  # no change in entity set or config  -  skip listener calls
@@ -348,5 +435,4 @@ class EbusdCoordinator:
         _LOGGER.debug("Discovered entities: %s", sorted(e.name for e in entities))
         for listener in self._listeners:
             listener(entities)
-        if self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
-            self._schedule_task(self._prime_values(entities), "ebusd prime values")
+        self._schedule_prime_values(entities)

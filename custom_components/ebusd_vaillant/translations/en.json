@@ -1,11 +1,115 @@
 {
   "entity": {
+    "binary_sensor": {
+      "hwc_loading": {
+        "name": "Cylinder Loading"
+      }
+    },
+    "sensor": {
+      "heat_pump_status": {
+        "name": "Heat Pump Status",
+        "state": {
+          "frost_protect": "Frost protection",
+          "standby": "Standby",
+          "heat_compressor_shutdown": "Heating: compressor shutdown",
+          "heat_compressor_blocked": "Heating: compressor blocked",
+          "heat_prerun": "Heating: pre-run",
+          "heat_compressor_active": "Heating: compressor active",
+          "heat_overrun": "Heating: overrun",
+          "cool_compressor_shutdown": "Cooling: compressor shutdown",
+          "cool_compressor_blocked": "Cooling: compressor blocked",
+          "cool_prerun": "Cooling: pre-run",
+          "cool_compressor_active": "Cooling: compressor active",
+          "cool_overrun": "Cooling: overrun",
+          "heat_immersion_heater_active": "Heating: backup heater active",
+          "hwc_compressor_blocked": "Hot water: compressor blocked",
+          "hwc_prerun": "Hot water: pre-run",
+          "hwc_compressor_active": "Hot water: compressor active",
+          "hwc_immersion_heater_active": "Hot water: backup heater active",
+          "hwc_overrun": "Hot water: overrun",
+          "heat_immersion_heater_shutdown": "Heating: backup heater shutdown",
+          "heat_immersion_heater_blocked": "Heating: backup heater blocked",
+          "hwc_immersion_heater_shutdown": "Hot water: backup heater shutdown",
+          "hwc_immersion_heater_blocked": "Hot water: backup heater blocked",
+          "air_purging_program_active": "Venting program active",
+          "compressor_oil_heating_active": "Compressor oil heating active",
+          "fan1_blocked": "Fan 1 blocked",
+          "fan1_airinlet_too_high": "Fan 1: air inlet temperature too high",
+          "fan1_airinlet_too_low": "Fan 1: air inlet temperature too low",
+          "fan2_blocked": "Fan 2 blocked",
+          "building_circuit_flow_too_low": "Building circuit flow too low",
+          "building_circuit_pump_fault": "Building circuit pump fault",
+          "frequency_converter_fault_compressor": "Inverter fault: compressor",
+          "frequency_converter_fault_mains_voltage": "Inverter fault: mains voltage",
+          "frequency_converter_fault_overheating": "Inverter fault: overheating",
+          "deicing_time_too_long": "Defrost time too long",
+          "deicing_flow_temp_too_low": "Defrost: flow temperature too low",
+          "compressor_outlet_temp_too_high": "Compressor outlet temperature too high",
+          "hot_gas_temp_switch_open": "Hot gas thermostat open",
+          "fan1_wind": "Fan 1: wind",
+          "fan2_wind": "Fan 2: wind",
+          "current_limt_active": "Current limit active",
+          "high_pressure_switch_open": "High pressure switch open",
+          "compressor_outlet_temp_too_high_1": "Compressor outlet temperature too high (2)",
+          "evaporation_temp_too_low": "Evaporation temperature too low",
+          "condensation_temp_too_low": "Condensation temperature too low",
+          "evaporation_temp_too_high": "Evaporation temperature too high",
+          "condensation_temp_too_high": "Condensation temperature too high",
+          "building_circuit_return_temp_too_low": "Building circuit return temperature too low",
+          "building_circuit_return_temp_too_high": "Building circuit return temperature too high",
+          "immersion_heater_flow_temp_too_high": "Backup heater flow temperature too high",
+          "deicing_active": "Defrosting",
+          "frequency_converter_fault": "Inverter fault",
+          "connection_fault_frequency_converter": "Inverter connection fault",
+          "four_port_valve_position_fault": "4-port valve position fault"
+        }
+      },
+      "compressor_state": {
+        "name": "Compressor State",
+        "state": {
+          "off": "Off",
+          "on": "Heating",
+          "overrun": "Overrun",
+          "hwc": "Hot water"
+        }
+      },
+      "compressor_speed": {
+        "name": "Compressor Speed"
+      },
+      "compressor_modulation": {
+        "name": "Compressor Modulation"
+      },
+      "building_pump_power": {
+        "name": "Building Circuit Pump Power"
+      },
+      "fan_speed": {
+        "name": "Fan Speed"
+      },
+      "eev_position": {
+        "name": "Expansion Valve Position"
+      },
+      "energy_integral": {
+        "name": "Energy Integral"
+      },
+      "starts": {
+        "name": "Starts"
+      }
+    },
     "water_heater": {
       "ebusd_water_heater": {
         "state": {
           "auto": "Auto",
           "day": "Day",
           "boost": "Boost"
+        },
+        "state_attributes": {
+          "heating": {
+            "name": "Heating",
+            "state": {
+              "true": "Yes",
+              "false": "No"
+            }
+          }
         }
       }
     }

@@ -5,7 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .const import DEVICE_TYPE_LABELS, META_DEVICE_NAMES
+from .const import (
+    DEVICE_TYPE_LABELS,
+    HMU_STATUS_CODES,
+    META_DEVICE_NAMES,
+    POLL_PRIORITY_LIVE,
+    POLL_PRIORITY_SLOW,
+    PUMP_STATES,
+)
+
+# DiscoveredSensor.kind
+SENSOR_KIND_NUMERIC = "numeric"
+SENSOR_KIND_ENUM = "enum"
+# Binary problem sensor: on while any field of an ebusd error list is set.
+SENSOR_KIND_FAULT = "fault"
 
 
 @dataclass
@@ -45,6 +58,8 @@ class DiscoveredClimate:
     quick_veto_end_time: TopicConfig | None = None
     has_quick_veto: bool = False
     run_data_status: TopicConfig | None = None
+    # Status01.pumpstate of the heat pump: current compressor state (see heat_pump_activity).
+    compressor_state: TopicConfig | None = None
     hc_status: TopicConfig | None = None
     # Cooling: separate op-mode topic plus the "manual cooling for several days"
     # date window (CoolingStartDate / CoolingEndDate).
@@ -109,16 +124,23 @@ class DiscoveredCoolTempLimit:
 
 @dataclass
 class DiscoveredSensor:
-    """Generic numeric sensor (pressure, energy, power, COP)."""
+    """Generic sensor: numeric (pressure, energy, power, COP, ...), enum or fault."""
 
     device_id: str
     key: str
     name: str
     topic: TopicConfig
     device_class: str | None
-    state_class: str
+    state_class: str | None
     unit: str | None
     unique_id_prefix: str
+    kind: str = SENSOR_KIND_NUMERIC
+    options: tuple[str, ...] | None = None
+    entity_category: str | None = None
+    enabled_default: bool = True
+    # ebusd poll priority for the read topic, see POLL_PRIORITY_*.
+    poll_priority: int = POLL_PRIORITY_LIVE
+    translation_key: str | None = None
     # Device-grouping fields (populated by _analyze)
     device_key: str = ""
     device_name: str = ""
@@ -143,6 +165,9 @@ class DiscoveredWaterHeater:
     holiday_end: TopicConfig | None = None
     holiday_start_time: TopicConfig | None = None
     holiday_end_time: TopicConfig | None = None
+    # Heat pump state, for the "heating" attribute (see hwc_loading).
+    run_data_status: TopicConfig | None = None
+    compressor_state: TopicConfig | None = None
     min_temp: float = 40.0
     max_temp: float = 80.0
     temp_step: float = 1.0
@@ -156,25 +181,56 @@ class DiscoveredWaterHeater:
     hw_version: str = ""
 
 
+@dataclass
+class DiscoveredHwcLoading:
+    """Binary sensor on the Hot Water device: on while the heat pump loads the cylinder."""
+
+    device_id: str
+    key: str
+    name: str
+    run_data_status: TopicConfig | None = None
+    compressor_state: TopicConfig | None = None
+    # Device-grouping fields (populated by _analyze)
+    device_key: str = ""
+    device_name: str = ""
+    parent_key: str = ""
+    manufacturer: str = ""
+    model: str = ""
+    sw_version: str = ""
+    hw_version: str = ""
+
+
 @dataclass(frozen=True)
 class SensorConfig:
-    """Descriptor for an auto-discovered numeric sensor.
+    """Descriptor for an auto-discovered sensor.
 
     topic_keys: ordered tuple of MQTT topic names, first found wins.
     key: optional override for the entity key suffix (defaults to topic_keys[0].lower()).
     unique_id_prefix: prefix used to build the entity unique_id.
     device_role: when "hwc", sensor is placed on the Hot Water device (if one
         was discovered); otherwise it goes on the physical device it was found on.
+    field: sub-field of a message with several fields (e.g. ``temp_1`` of
+        ``Status01``). The sensor is only created once that field has a value.
+    kind: numeric, enum (with options) or fault (binary problem sensor).
+    poll_priority: ebusd poll priority. Live values use POLL_PRIORITY_LIVE,
+        counters and messages other bus members already read use POLL_PRIORITY_SLOW.
     """
 
     topic_keys: tuple[str, ...]
     name: str
-    state_class: str
+    state_class: str | None
     unit: str | None = None
     device_class: str | None = None
     key: str | None = None
     unique_id_prefix: str = "ebusd_sensor"
     device_role: str | None = None
+    field: str | None = None
+    kind: str = SENSOR_KIND_NUMERIC
+    options: tuple[str, ...] | None = None
+    entity_category: str | None = None
+    enabled_default: bool = True
+    poll_priority: int = POLL_PRIORITY_LIVE
+    translation_key: str | None = None
 
 
 def _power(topic: str, name: str) -> SensorConfig:
@@ -206,6 +262,55 @@ def _pressure(topics: tuple[str, ...], name: str, key: str) -> SensorConfig:
         "pressure",
         key=key,
         unique_id_prefix="ebusd_pressure",
+    )
+
+
+def _hours(topic: str, name: str, key: str, enabled: bool = True) -> SensorConfig:
+    return SensorConfig(
+        (topic,),
+        name,
+        "total_increasing",
+        "h",
+        "duration",
+        key=key,
+        entity_category="diagnostic",
+        enabled_default=enabled,
+        poll_priority=POLL_PRIORITY_SLOW,
+    )
+
+
+def _starts(topic: str, name: str, key: str, enabled: bool = True) -> SensorConfig:
+    return SensorConfig(
+        (topic,),
+        name,
+        "total_increasing",
+        key=key,
+        entity_category="diagnostic",
+        enabled_default=enabled,
+        poll_priority=POLL_PRIORITY_SLOW,
+        translation_key="starts",
+    )
+
+
+def _diagnostic(
+    topic: str,
+    name: str,
+    key: str,
+    unit: str | None,
+    device_class: str | None,
+    translation_key: str | None = None,
+) -> SensorConfig:
+    """Refrigerant circuit value: diagnostic and disabled until the user enables it."""
+    return SensorConfig(
+        (topic,),
+        name,
+        "measurement",
+        unit,
+        device_class,
+        key=key,
+        entity_category="diagnostic",
+        enabled_default=False,
+        translation_key=translation_key,
     )
 
 
@@ -262,6 +367,169 @@ _SENSOR_CONFIGS: list[SensorConfig] = [
     _cop_hwc("CopHwcMonth", "COP Domestic Hot Water This Month"),
     _cop("CopCooling", "COP Cooling"),
     _cop("CopCoolingMonth", "COP Cooling This Month"),
+    # --- Heat generator state (hmu; Status01 also on boilers) ---
+    SensorConfig(
+        ("RunDataStatuscode",),
+        "Heat Pump Status",
+        None,
+        device_class="enum",
+        key="status",
+        kind=SENSOR_KIND_ENUM,
+        options=HMU_STATUS_CODES,
+        translation_key="heat_pump_status",
+    ),
+    # Status01 is read by the system controller every few seconds, so ebusd
+    # mostly updates it from bus traffic; a slow poll is only a fallback.
+    SensorConfig(
+        ("Status01",),
+        "Compressor State",
+        None,
+        device_class="enum",
+        key="compressor_state",
+        field="pumpstate",
+        kind=SENSOR_KIND_ENUM,
+        options=PUMP_STATES,
+        poll_priority=POLL_PRIORITY_SLOW,
+        translation_key="compressor_state",
+    ),
+    SensorConfig(
+        ("Status01",),
+        "Flow Temperature",
+        "measurement",
+        "°C",
+        "temperature",
+        key="flow_temperature",
+        field="temp",
+        poll_priority=POLL_PRIORITY_SLOW,
+    ),
+    SensorConfig(
+        ("Status01",),
+        "Return Temperature",
+        "measurement",
+        "°C",
+        "temperature",
+        key="return_temperature",
+        field="temp_1",
+        poll_priority=POLL_PRIORITY_SLOW,
+    ),
+    # The VR 921 gateway reads the error lists every minute.
+    SensorConfig(
+        ("Currenterror",),
+        "Fault",
+        None,
+        device_class="problem",
+        key="fault",
+        kind=SENSOR_KIND_FAULT,
+        poll_priority=POLL_PRIORITY_SLOW,
+        unique_id_prefix="ebusd_fault",
+    ),
+    # --- Heat pump live values ---
+    SensorConfig(
+        ("RunDataCompressorSpeed",),
+        "Compressor Speed",
+        "measurement",
+        "Hz",
+        "frequency",
+        key="compressor_speed",
+        translation_key="compressor_speed",
+    ),
+    SensorConfig(
+        ("CurrentCompressorUtil",),
+        "Compressor Modulation",
+        "measurement",
+        "%",
+        key="compressor_modulation",
+        translation_key="compressor_modulation",
+    ),
+    SensorConfig(
+        ("RunDataAirInletTemp",),
+        "Air Inlet Temperature",
+        "measurement",
+        "°C",
+        "temperature",
+        key="air_inlet_temperature",
+    ),
+    SensorConfig(
+        ("RunDataBuildingCPumpPower",),
+        "Building Circuit Pump Power",
+        "measurement",
+        "%",
+        key="building_pump_power",
+        translation_key="building_pump_power",
+    ),
+    SensorConfig(
+        ("BuildingCircuitFlow",),
+        "Building Circuit Flow",
+        "measurement",
+        "L/h",
+        "volume_flow_rate",
+        key="building_circuit_flow",
+    ),
+    # --- Heat pump counters ---
+    _hours("RunStatsCompressorHours", "Compressor Hours", "compressor_hours"),
+    _starts("RunStatsCompressorStarts", "Compressor Starts", "compressor_starts"),
+    _hours("RunStatsHMUHours", "Operating Hours", "operating_hours", enabled=False),
+    _hours("RunStatsHcHours", "Operating Hours Heating", "operating_hours_heating", enabled=False),
+    _hours("RunStatsHwcHours", "Operating Hours Hot Water", "operating_hours_hwc", enabled=False),
+    _hours(
+        "RunStatsBuildingPumpHours",
+        "Building Circuit Pump Hours",
+        "building_pump_hours",
+        enabled=False,
+    ),
+    _starts(
+        "RunStatsBuildingCPumpStarts",
+        "Building Circuit Pump Starts",
+        "building_pump_starts",
+        enabled=False,
+    ),
+    _hours("RunStatsFan1Hours", "Fan Hours", "fan_hours", enabled=False),
+    _starts("RunStatsFan1Starts", "Fan Starts", "fan_starts", enabled=False),
+    _hours("RunStats4PortValveHours", "4-Port Valve Hours", "four_port_valve_hours", enabled=False),
+    _starts(
+        "RunStats4PortValveSwitches",
+        "4-Port Valve Switches",
+        "four_port_valve_switches",
+        enabled=False,
+    ),
+    # --- Refrigerant circuit, for diagnosis ---
+    _diagnostic(
+        "RunDataCompressorInletTemp",
+        "Compressor Inlet Temperature",
+        "compressor_inlet_temperature",
+        "°C",
+        "temperature",
+    ),
+    _diagnostic(
+        "RunDataCompressorOutletTemp",
+        "Compressor Outlet Temperature",
+        "compressor_outlet_temperature",
+        "°C",
+        "temperature",
+    ),
+    _diagnostic(
+        "RunDataEEVOutletTemp",
+        "Expansion Valve Outlet Temperature",
+        "eev_outlet_temperature",
+        "°C",
+        "temperature",
+    ),
+    _diagnostic("RunDataHighPressure", "High Pressure", "high_pressure", "bar", "pressure"),
+    _diagnostic("RunDataFan1Speed", "Fan Speed", "fan_speed", "rpm", None, "fan_speed"),
+    _diagnostic(
+        "RunDataEEVPositionAbs",
+        "Expansion Valve Position",
+        "eev_position",
+        None,
+        None,
+        "eev_position",
+    ),
+    _diagnostic(
+        "EnergyIntegral", "Energy Integral", "energy_integral", "°min", None, "energy_integral"
+    ),
+    _diagnostic(
+        "CompressorBlocktime", "Compressor Block Time", "compressor_block_time", "min", "duration"
+    ),
 ]
 
 
@@ -670,6 +938,7 @@ def _analyze(
     | DiscoveredSensor
     | DiscoveredFlowTempRange
     | DiscoveredCoolTempLimit
+    | DiscoveredHwcLoading
 ]:
     """Build a list of discovered entities from per-device message dicts."""
     entities: list[
@@ -678,6 +947,7 @@ def _analyze(
         | DiscoveredSensor
         | DiscoveredFlowTempRange
         | DiscoveredCoolTempLimit
+        | DiscoveredHwcLoading
     ] = []
 
     # Resolve run_data_status once across all devices (e.g. RunDataStatuscode lives on hmu,
@@ -695,6 +965,16 @@ def _analyze(
         if _rs_device and _rs_msg
         else None
     )
+    # Compressor state (Status01.pumpstate) of the same heat pump. On a boiler,
+    # pumpstate is the heating pump, so it is only used next to a status code.
+    compressor_state_cfg: TopicConfig | None = None
+    if _rs_device:
+        _rs_msgs = by_device[_rs_device]
+        _s01 = next((k for k in _rs_msgs if k.lower() == "status01"), None)
+        if _s01 is not None and _get(_rs_msgs[_s01], "pumpstate.value") is not None:
+            compressor_state_cfg = _topic_config(
+                prefix, _rs_device, _s01, "pumpstate.value", writable=False
+            )
 
     # Resolve hwc owner once (mirrors run_data_status pattern): find the device
     # that has HwcOpMode + HwcTempDesired so DHW energy sensors can be grouped
@@ -783,6 +1063,8 @@ def _analyze(
                         if hwc_h_et_key
                         else None
                     ),
+                    run_data_status=run_data_status_cfg,
+                    compressor_state=compressor_state_cfg,
                     device_key=f"{device_id}_hwc",
                     device_name=f"{display_name} Hot Water",
                     parent_key=prefix,
@@ -1041,6 +1323,7 @@ def _analyze(
                     quick_veto_end_time=quick_veto_end_time,
                     has_quick_veto=has_quick_veto,
                     run_data_status=run_data_status_cfg,
+                    compressor_state=compressor_state_cfg,
                     hc_status=hc_status_cfg,
                     mode_cooling=mode_cooling,
                     cooling_start=cooling_start,
@@ -1091,6 +1374,11 @@ def _analyze(
             found_key, found_field = _find_topic(msgs, list(pattern.topic_keys))
             if found_key is None:
                 continue
+            if pattern.field is not None:
+                # Sub-field of a message with several fields: only once it has a value.
+                found_field = f"{pattern.field}.value"
+                if _get(msgs[found_key], found_field) is None:
+                    continue
 
             key_suffix = pattern.key or pattern.topic_keys[0].lower()
 
@@ -1118,6 +1406,12 @@ def _analyze(
                     state_class=pattern.state_class,
                     unit=pattern.unit,
                     unique_id_prefix=pattern.unique_id_prefix,
+                    kind=pattern.kind,
+                    options=pattern.options,
+                    entity_category=pattern.entity_category,
+                    enabled_default=pattern.enabled_default,
+                    poll_priority=pattern.poll_priority,
+                    translation_key=pattern.translation_key,
                     device_key=_s_dev_key,
                     device_name=_s_dev_name,
                     parent_key=prefix,
@@ -1127,6 +1421,26 @@ def _analyze(
                     hw_version=_hw,
                 )
             )
+
+    # Hot water cylinder loading, on the Hot Water device of a heat pump system.
+    if _hwc_owner is not None and (run_data_status_cfg or compressor_state_cfg):
+        _hwc_meta = discover_device_meta(by_device, _hwc_owner)
+        entities.append(
+            DiscoveredHwcLoading(
+                device_id=_hwc_owner,
+                key=f"{_hwc_owner}_hwc_loading",
+                name="Cylinder Loading",
+                run_data_status=run_data_status_cfg,
+                compressor_state=compressor_state_cfg,
+                device_key=f"{_hwc_owner}_hwc",
+                device_name=f"{display_name} Hot Water",
+                parent_key=prefix,
+                manufacturer=_mf or "",
+                model=_hwc_meta.get("model", ""),
+                sw_version=_hwc_meta.get("sw_version", ""),
+                hw_version=_hwc_meta.get("hw_version", ""),
+            )
+        )
 
     # Outside temperature may only be available as the passive eBUS broadcast.
     if not _outdoor_found:

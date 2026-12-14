@@ -92,3 +92,88 @@ async def test_no_reads_when_priming_disabled(hass, mqtt_mock):
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _primes(mqtt_mock) -> list[str]:
+    return [t for t, p in _publishes(mqtt_mock) if p == "?1"]
+
+
+async def _discover_zone_and_pressure(hass) -> None:
+    """Fire messages one by one, so the entity set changes several times."""
+    for name, value in [
+        ("WaterPressure", 1.6),
+        ("Z1OpMode", "auto"),
+        ("Z1RoomTemp", 21.0),
+        ("DisplayedOutsideTemp", 3.0),
+    ]:
+        async_fire_mqtt_message(
+            hass, f"{MQTT_PREFIX}/ctlv2/{name}", json.dumps({"value": {"value": value}})
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_each_value_is_primed_once(hass, mqtt_mock):
+    entry = await _setup(hass)
+    mqtt_mock.async_publish.reset_mock()
+
+    await _discover_zone_and_pressure(hass)
+
+    primes = _primes(mqtt_mock)
+    assert f"{MQTT_PREFIX}/ctlv2/WaterPressure/get" in primes
+    assert f"{MQTT_PREFIX}/ctlv2/Z1RoomTemp/get" in primes
+    entity_primes = [t for t in primes if t.startswith(f"{MQTT_PREFIX}/ctlv2/")]
+    assert len(entity_primes) == len(set(entity_primes))
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_ebusd_restart_primes_again(hass, mqtt_mock):
+    entry = await _setup(hass)
+    async_fire_mqtt_message(hass, f"{MQTT_PREFIX}/global/uptime", "5000")
+    await _discover_zone_and_pressure(hass)
+
+    # Uptime keeps growing: nothing to do.
+    mqtt_mock.async_publish.reset_mock()
+    async_fire_mqtt_message(hass, f"{MQTT_PREFIX}/global/uptime", "5060")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not _publishes(mqtt_mock)
+
+    # Uptime starts again from zero: ebusd restarted and forgot the poll priorities.
+    async_fire_mqtt_message(hass, f"{MQTT_PREFIX}/global/uptime", "12")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    primes = _primes(mqtt_mock)
+    assert f"{MQTT_PREFIX}/ctlv2/WaterPressure/get" in primes
+    assert f"{MQTT_PREFIX}/ctlv2/Z1RoomTemp/get" in primes
+    assert len(primes) == len(set(primes))
+
+    # The next message of a known device reads its candidates again.
+    mqtt_mock.async_publish.reset_mock()
+    async_fire_mqtt_message(
+        hass, f"{MQTT_PREFIX}/ctlv2/WaterPressure", json.dumps({"value": {"value": 1.7}})
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    reads = [t for t, p in _publishes(mqtt_mock) if p == ""]
+    assert f"{MQTT_PREFIX}/ctlv2/YieldTotal/get" in reads
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_discovery_sets_no_poll_priority(hass, mqtt_mock):
+    """Startup discovery only reads: a poll priority would poll messages of unused zones."""
+    mqtt_mock.async_publish.reset_mock()
+    entry = await _setup(hass)
+
+    gets = [(t, p) for t, p in _publishes(mqtt_mock) if t.endswith("/get")]
+    assert f"{MQTT_PREFIX}/ctlv2/Z4OpMode/get" in [t for t, _ in gets]
+    assert not _primes(mqtt_mock)
+
+    # An unexpected circuit name is read the same way.
+    async_fire_mqtt_message(hass, f"{MQTT_PREFIX}/ctlv9/Foo", json.dumps({"value": {"value": 1}}))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert f"{MQTT_PREFIX}/ctlv9/Z1OpMode/get" in [t for t, _ in _publishes(mqtt_mock)]
+    assert not _primes(mqtt_mock)
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)

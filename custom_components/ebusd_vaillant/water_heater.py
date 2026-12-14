@@ -17,7 +17,7 @@ from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_AWAY_MODE_DURATION, DEFAULT_AWAY_MODE_DURATION, DOMAIN
+from .const import CONF_AWAY_MODE_DURATION, DEFAULT_AWAY_MODE_DURATION, DOMAIN, hwc_loading
 from .coordinator import EbusdCoordinator
 from .device import build_device_info
 from .discovery import DiscoveredWaterHeater, TopicConfig, _get
@@ -91,6 +91,8 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
         self._holiday_end: str | None = None
         self._sf_mode: str | None = None
         self._raw_operation: str | None = None
+        self._run_data_statuscode: str | None = None
+        self._compressor_state: str | None = None
         self._unsubscribe: list[Any] = []
 
         features = (
@@ -112,6 +114,10 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
             await self._subscribe(self._config.holiday_end, self._handle_holiday_end)
         if self._config.sf_mode:
             await self._subscribe(self._config.sf_mode, self._handle_sf_mode)
+        if self._config.run_data_status:
+            await self._subscribe(self._config.run_data_status, self._handle_run_data_statuscode)
+        if self._config.compressor_state:
+            await self._subscribe(self._config.compressor_state, self._handle_compressor_state)
         self._seed_from_coordinator()
         self.async_write_ha_state()
 
@@ -133,6 +139,14 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
             if (v := self._coordinator.get_current_value(config.sf_mode)) is not None:
                 self._handle_sf_mode(v)
             self._attr_operation_list = [*config.operation_modes, "boost"]
+        if config.run_data_status and not self._config.run_data_status:
+            await self._subscribe(config.run_data_status, self._handle_run_data_statuscode)
+            if (v := self._coordinator.get_current_value(config.run_data_status)) is not None:
+                self._handle_run_data_statuscode(v)
+        if config.compressor_state and not self._config.compressor_state:
+            await self._subscribe(config.compressor_state, self._handle_compressor_state)
+            if (v := self._coordinator.get_current_value(config.compressor_state)) is not None:
+                self._handle_compressor_state(v)
         self._config = config
         self.async_write_ha_state()
 
@@ -155,6 +169,12 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
         if self._config.sf_mode:
             if (v := self._coordinator.get_current_value(self._config.sf_mode)) is not None:
                 self._handle_sf_mode(v)
+        for cfg, handler in (
+            (self._config.run_data_status, self._handle_run_data_statuscode),
+            (self._config.compressor_state, self._handle_compressor_state),
+        ):
+            if cfg and (v := self._coordinator.get_current_value(cfg)) is not None:
+                handler(v)
 
     async def _subscribe(self, topic_cfg: TopicConfig, handler: Any) -> None:
         @callback
@@ -170,6 +190,21 @@ class EbusdWaterHeaterEntity(NativeTemperatureMixin, WaterHeaterEntity):
 
         unsub = await mqtt.async_subscribe(self.hass, topic_cfg.read_topic, _wrap)
         self._unsubscribe.append(unsub)
+
+    @callback
+    def _handle_run_data_statuscode(self, value: Any) -> None:
+        self._run_data_statuscode = str(value)
+
+    @callback
+    def _handle_compressor_state(self, value: Any) -> None:
+        self._compressor_state = str(value)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """``heating``: whether the heat pump loads the cylinder right now."""
+        if not (self._config.run_data_status or self._config.compressor_state):
+            return None
+        return {"heating": hwc_loading(self._compressor_state, self._run_data_statuscode)}
 
     @callback
     def _handle_mode(self, value: str) -> None:
