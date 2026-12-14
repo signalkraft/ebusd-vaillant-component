@@ -33,8 +33,10 @@ PLATFORMS = [
     "climate",
     "datetime",
     "number",
+    "select",
     "sensor",
     "switch",
+    "time",
     "water_heater",
 ]
 SERVICE_DUMP_MQTT = "dump_mqtt_values"

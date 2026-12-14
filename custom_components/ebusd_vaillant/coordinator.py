@@ -6,11 +6,13 @@ import json
 import logging
 from asyncio import Task
 from collections.abc import Callable
-from typing import Any
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
     _DISCOVERY_TOPICS_COOLING,
@@ -34,6 +36,7 @@ from .const import (
     META_DEVICE_NAMES,
     POLL_PRIORITY_LIVE,
     POLL_PRIORITY_SLOW,
+    TIME_PROGRAM_REFRESH_HOURS,
 )
 from .discovery import (
     DiscoveredClimate,
@@ -41,6 +44,7 @@ from .discovery import (
     DiscoveredFlowTempRange,
     DiscoveredHwcLoading,
     DiscoveredSensor,
+    DiscoveredTimeProgram,
     DiscoveredWaterHeater,
     TopicConfig,
     _analyze,
@@ -49,10 +53,19 @@ from .discovery import (
     discovery_candidate_topics,
 )
 
+if TYPE_CHECKING:
+    from .time_program_editor import TimeProgramEditor
+
 _LOGGER = logging.getLogger(__name__)
 
 DiscoveredEntity = (
-    DiscoveredClimate | DiscoveredWaterHeater | DiscoveredSensor | DiscoveredHwcLoading
+    DiscoveredClimate
+    | DiscoveredWaterHeater
+    | DiscoveredSensor
+    | DiscoveredHwcLoading
+    | DiscoveredFlowTempRange
+    | DiscoveredCoolTempLimit
+    | DiscoveredTimeProgram
 )
 
 
@@ -92,6 +105,8 @@ def _entity_sig(e: DiscoveredEntity) -> tuple:
     if isinstance(e, DiscoveredSensor):
         # Several devices can have a sensor of the same name (e.g. Fault).
         return (e.key, e.name)
+    if isinstance(e, DiscoveredTimeProgram):
+        return (e.key, e.name, e.timeframes.read_topic, e.device_key)
     return (e.name,)
 
 
@@ -120,6 +135,11 @@ class EbusdCoordinator:
         # restarts, and every ?1 makes ebusd read the message right away.
         self._primed_topics: dict[str, int] = {}
         self._ebusd_uptime: float | None = None
+        # Time program key -> editor, shared by its sensor/select/number/time entities
+        self.time_program_editors: dict[str, TimeProgramEditor] = {}
+        # Time programs whose messages were read since ebusd (re)started.
+        self._time_programs_read: set[str] = set()
+        self._unsub_refresh: Callable | None = None
 
     async def async_start(self) -> None:
         self._unsub = await mqtt.async_subscribe(
@@ -128,6 +148,12 @@ class EbusdCoordinator:
         _LOGGER.debug("ebusd coordinator: listening on %s/#", self._prefix)
         if self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
             self._schedule_task(self._discovery_prime(), "ebusd discovery prime")
+        self._unsub_refresh = async_track_time_interval(
+            self._hass,
+            self._refresh_time_programs,
+            timedelta(hours=TIME_PROGRAM_REFRESH_HOURS),
+            cancel_on_shutdown=True,
+        )
 
     def _discovery_topics(self, device: str, max_zones: int) -> list[str]:
         """Return the minimal discovery topics for one ebusd device."""
@@ -206,6 +232,9 @@ class EbusdCoordinator:
         if self._unsub:
             self._unsub()
             self._unsub = None
+        if self._unsub_refresh:
+            self._unsub_refresh()
+            self._unsub_refresh = None
         for task in self._bg_tasks:
             task.cancel()
         self._bg_tasks.clear()
@@ -265,6 +294,8 @@ class EbusdCoordinator:
                 if entity.run_data_status is not None:
                     _add(entity.run_data_status.read_topic, POLL_PRIORITY_LIVE)
                 continue
+            if isinstance(entity, DiscoveredTimeProgram):
+                continue  # read by _read_time_programs(), not polled
             if isinstance(entity, DiscoveredWaterHeater):
                 topic_attrs = [
                     entity.mode,
@@ -323,6 +354,14 @@ class EbusdCoordinator:
         """
         if not self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
             return
+        programs = [
+            e
+            for e in entities
+            if isinstance(e, DiscoveredTimeProgram) and e.key not in self._time_programs_read
+        ]
+        if programs:
+            self._time_programs_read.update(e.key for e in programs)
+            self._schedule_task(self._read_time_programs(programs), "ebusd read time programs")
         topics = {
             topic: priority
             for topic, priority in sorted(self._collect_read_topics(entities).items())
@@ -332,6 +371,30 @@ class EbusdCoordinator:
             return
         self._primed_topics.update(topics)
         self._schedule_task(self._prime_values(topics), "ebusd prime values")
+
+    @staticmethod
+    def _time_program_topics(program: DiscoveredTimeProgram) -> list[str]:
+        topics = [program.timeframes.read_topic]
+        for day_slots in program.slots.values():
+            topics.extend(cfg.read_topic for cfg in day_slots)
+        return topics
+
+    async def _read_time_programs(self, programs: list[DiscoveredTimeProgram]) -> None:
+        """Read every message of *programs* once (plain read, no poll priority)."""
+        for program in programs:
+            for topic in self._time_program_topics(program):
+                if self._stopping:
+                    return
+                await mqtt.async_publish(self._hass, f"{topic}/get", "")
+
+    @callback
+    def _refresh_time_programs(self, _now: Any = None) -> None:
+        """Re-read all discovered time programs, to notice changes made elsewhere."""
+        if not self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
+            return
+        programs = [e for e in self._analyze() if isinstance(e, DiscoveredTimeProgram)]
+        if programs:
+            self._schedule_task(self._read_time_programs(programs), "ebusd refresh time programs")
 
     def prime_topic(self, topic: str, priority: int) -> None:
         """Give one read topic a poll priority, e.g. when a user enables a sensor."""
@@ -368,6 +431,7 @@ class EbusdCoordinator:
         _LOGGER.info("ebusd restarted, requesting values again")
         self._primed_topics.clear()
         self._candidates_read_devices.clear()
+        self._time_programs_read.clear()
         entities = self._analyze()
         if entities:
             self._schedule_prime_values(entities)

@@ -201,9 +201,21 @@ DEVICE_TYPE_LABELS: dict[str, str] = {
 
 # Minimal topic set needed to trigger entity discovery in _analyze().
 # Once entities are discovered, their messages get a poll priority via _prime_values().
-_DISCOVERY_TOPICS_HWC = ["HwcOpMode", "HwcTempDesired"]
+_DISCOVERY_TOPICS_HWC = [
+    "HwcOpMode",
+    "HwcTempDesired",
+    "HwcTimer_Timeframes",
+    "HwcTimer_Timeslots",
+    "CcTimer_Timeframes",
+    "CcTimer_Timeslots",
+]
 _DISCOVERY_TOPICS_PRESSURE = ["WaterPressure"]
-_DISCOVERY_TOPICS_ZONE = ["Z{n}OpMode", "Z{n}RoomTemp"]
+_DISCOVERY_TOPICS_ZONE = [
+    "Z{n}OpMode",
+    "Z{n}RoomTemp",
+    "Z{n}Timer_Timeframes",
+    "Z{n}Timer_Timeslots",
+]
 _DISCOVERY_TOPICS_HC = [
     "Hc{n}MinFlowTempDesired",
     "Hc{n}MinCoolTempDesired",
@@ -214,6 +226,9 @@ _DISCOVERY_TOPICS_HC = [
 # message per poll interval (default 5 s); priority N is polled every Nth round.
 POLL_PRIORITY_LIVE = 1
 POLL_PRIORITY_SLOW = 5
+# Time programs are not polled (up to 22 messages each): they are read once,
+# after ebusd restarts, after own writes and every TIME_PROGRAM_REFRESH_HOURS.
+TIME_PROGRAM_REFRESH_HOURS = 1
 
 # ebusd Values_hmucode (RunDataStatuscode), in the order of the ebusd definition.
 HMU_STATUS_CODES: tuple[str, ...] = (

@@ -43,6 +43,12 @@
       },
       "starts": {
         "default": "mdi:counter"
+      },
+      "ebusd_time_program": {
+        "default": "mdi:calendar-clock",
+        "state": {
+          "inactive": "mdi:calendar-remove"
+        }
       }
     },
     "water_heater": {
