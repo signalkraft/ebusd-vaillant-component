@@ -400,14 +400,7 @@ class EbusdCoordinator:
         """
         if not self._online:
             return
-        programs = [
-            e
-            for e in entities
-            if isinstance(e, DiscoveredTimeProgram) and e.key not in self._time_programs_read
-        ]
-        if programs:
-            self._time_programs_read.update((e.key, False) for e in programs)
-            self._schedule_task(self._read_time_programs(programs), "ebusd read time programs")
+        self._schedule_time_programs(entities)
         self._schedule_priorities(self._collect_read_topics(entities))
 
     def _schedule_priorities(self, requested: dict[str, int]) -> None:
@@ -420,7 +413,8 @@ class EbusdCoordinator:
             return
         self._primed_topics.update(topics)
         self._pending_priorities.update(topics)
-        self._schedule_task(self._prime_values(topics), "ebusd prime values")
+        if self._online:
+            self._schedule_task(self._prime_values(topics), "ebusd prime values")
 
     @staticmethod
     def _time_program_topics(program: DiscoveredTimeProgram) -> list[str]:
@@ -428,6 +422,19 @@ class EbusdCoordinator:
         for day_slots in program.slots.values():
             topics.extend(cfg.read_topic for cfg in day_slots)
         return topics
+
+    def _schedule_time_programs(
+        self, entities: list[DiscoveredEntity], *, refresh: bool = False
+    ) -> None:
+        programs = [
+            e
+            for e in entities
+            if isinstance(e, DiscoveredTimeProgram)
+            and (refresh or e.key not in self._time_programs_read)
+        ]
+        if programs:
+            self._time_programs_read.update((e.key, False) for e in programs)
+            self._schedule_task(self._read_time_programs(programs), "ebusd read time programs")
 
     async def _read_time_programs(self, programs: list[DiscoveredTimeProgram]) -> None:
         """Read every message of *programs* once (plain read, no poll priority)."""
@@ -439,15 +446,12 @@ class EbusdCoordinator:
     @callback
     def _refresh_time_programs(self, _now: Any = None) -> None:
         """Re-read all discovered time programs, to notice changes made elsewhere."""
-        if not self._online:
-            return
-        programs = [e for e in self._analyze() if isinstance(e, DiscoveredTimeProgram)]
-        if programs:
-            self._schedule_task(self._read_time_programs(programs), "ebusd refresh time programs")
+        if self._online:
+            self._schedule_time_programs(self._analyze(), refresh=True)
 
     def prime_topic(self, topic: str, priority: int) -> None:
         """Give one read topic a poll priority, e.g. when a user enables a sensor."""
-        if self._online:
+        if not self._stopping and self._entry.options.get(CONF_PRIME_VALUES, DEFAULT_PRIME_VALUES):
             self._schedule_priorities({topic: priority})
 
     async def _publish_read(self, topic: str, payload: str = "") -> bool:
