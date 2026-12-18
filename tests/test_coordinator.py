@@ -1,8 +1,13 @@
 """Tests for the coordinator's requests to ebusd at startup."""
 
+import asyncio
 import json
+from unittest.mock import patch
 
 import pytest
+from homeassistant.components.mqtt.const import MQTT_CONNECTION_STATE
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant.common import MockConfigEntry, async_fire_mqtt_message
 
 from custom_components.ebusd_vaillant.const import CONF_PRIME_VALUES, DOMAIN
@@ -88,7 +93,12 @@ async def test_no_reads_when_priming_disabled(hass, mqtt_mock):
     )
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert not [t for t, p in _publishes(mqtt_mock) if p == ""]
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    async_fire_mqtt_message(hass, "ebusd/global/running", "false")
+    async_fire_mqtt_message(hass, "ebusd/global/running", "true")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not _publishes(mqtt_mock)
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -177,3 +187,87 @@ async def test_discovery_sets_no_poll_priority(hass, mqtt_mock):
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.fixture
+async def recovery_entry(hass, mqtt_mock, request):
+    with patch(
+        "custom_components.ebusd_vaillant.coordinator.mqtt.is_connected",
+        return_value=getattr(request, "param", True),
+    ):
+        entry = await _setup(hass)
+    yield entry
+    if entry.entry_id in hass.data[DOMAIN]:
+        await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.parametrize("outage", ["broker", "daemon", "both"])
+async def test_reconnect_restores_priorities_once(hass, mqtt_mock, recovery_entry, outage):
+    entry = recovery_entry
+    await _discover_zone_and_pressure(hass)
+    mqtt_mock.async_publish.reset_mock()
+    if outage != "broker":
+        async_fire_mqtt_message(hass, "ebusd/global/running", "false")
+    if outage != "daemon":
+        async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+        async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    if outage != "broker":
+        assert not _publishes(mqtt_mock)
+        async_fire_mqtt_message(hass, "ebusd/global/running", "true")
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    async_fire_mqtt_message(hass, "ebusd/global/running", "true")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _primes(mqtt_mock).count("ebusd/ctlv2/WaterPressure/get") == 1
+    assert _primes(mqtt_mock).count("ebusd/ctlv2/Z1RoomTemp/get") == 1
+    assert all(payload.startswith("?") for _, payload in _publishes(mqtt_mock))
+    await hass.config_entries.async_unload(entry.entry_id)
+    mqtt_mock.async_publish.reset_mock()
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not _publishes(mqtt_mock)
+
+
+@pytest.mark.parametrize("recovery_entry", [False], indirect=True)
+async def test_interrupted_discovery_resumes_with_partial_cache(hass, mqtt_mock, recovery_entry):
+    assert not _publishes(mqtt_mock)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def block_read(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    mqtt_mock.async_publish.side_effect = block_read
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    await asyncio.wait_for(cancelled.wait(), timeout=2)
+    mqtt_mock.async_publish.side_effect = None
+    mqtt_mock.async_publish.reset_mock()
+    async_fire_mqtt_message(hass, "ebusd/ctlv2/WaterPressure", '{"value":{"value":1.6}}')
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not _publishes(mqtt_mock)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ("ebusd/720/Z3RoomTemp/get", "") in _publishes(mqtt_mock)
+    assert "ebusd/ctlv2/WaterPressure/get" in _primes(mqtt_mock)
+
+
+async def test_failed_priority_can_be_requested_again(hass, mqtt_mock, recovery_entry):
+    entry = recovery_entry
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    topic = "ebusd/ctlv2/WaterPressure"
+    mqtt_mock.async_publish.side_effect = HomeAssistantError("disconnected")
+    coordinator.prime_topic(topic, 1)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mqtt_mock.async_publish.side_effect = None
+    mqtt_mock.async_publish.reset_mock()
+    coordinator.prime_topic(topic, 1)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _primes(mqtt_mock) == [topic + "/get"]
