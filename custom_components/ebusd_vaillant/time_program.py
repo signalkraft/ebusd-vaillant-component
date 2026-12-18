@@ -147,16 +147,25 @@ def next_change(schedule: Schedule, now: datetime) -> datetime | None:
     """
     ranges = _ranges(schedule)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    boundaries: set[datetime] = set()
+    now_ts = now.timestamp()
+    current = _state_key(_slot_in(ranges, now))
     for offset in range(8):
         day = DAY_KEYS[(now.weekday() + offset) % 7]
         base = midnight + timedelta(days=offset)
-        boundaries.add(base)
-        for start, end, _slot in ranges.get(day, []):
-            boundaries.add(base + timedelta(minutes=start))
-            boundaries.add(base + timedelta(minutes=end))
-    current = _state_key(_slot_in(ranges, now))
-    for boundary in sorted(b for b in boundaries if b > now):
-        if _state_key(_slot_in(ranges, boundary)) != current:
-            return boundary
+        tomorrow = base + timedelta(days=1)
+        if base.utcoffset() != tomorrow.utcoffset():
+            # Walk actual minutes only on clock-change days. Wall time can
+            # skip a slot, or enter the same slot twice.
+            candidates = (
+                datetime.fromtimestamp(stamp, now.tzinfo)
+                for stamp in range(int(base.timestamp()), int(tomorrow.timestamp()), 60)
+            )
+        else:
+            minutes = {0}
+            for start, end, _slot in ranges.get(day, []):
+                minutes.update((start, end))
+            candidates = (base + timedelta(minutes=m) for m in sorted(minutes))
+        for boundary in candidates:
+            if boundary.timestamp() > now_ts and _state_key(_slot_in(ranges, boundary)) != current:
+                return boundary
     return None

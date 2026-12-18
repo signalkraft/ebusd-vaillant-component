@@ -22,6 +22,7 @@ from custom_components.ebusd_vaillant.discovery import (
 )
 from custom_components.ebusd_vaillant.sensor import REFRESH_DELAY_SECONDS
 from custom_components.ebusd_vaillant.time_program import (
+    DAY_KEYS,
     build_schedule,
     next_change,
     parse_slot,
@@ -191,6 +192,26 @@ def test_next_change_constant_schedule():
     assert next_change(full, datetime(2026, 10, 26, 3, 0, tzinfo=TZ)) is None
     empty = {d.lower(): [] for d in DAYS}
     assert next_change(empty, datetime(2026, 10, 26, 3, 0, tzinfo=TZ)) is None
+
+
+@pytest.mark.parametrize(
+    ("month", "day", "hour", "fold", "start", "end", "state", "change"),
+    [
+        (3, 29, 0, 0, "01:30", "03:00", "inactive", "2026-03-29T02:00:00+01:00"),
+        (3, 29, 0, 0, "01:15", "01:45", "inactive", "2026-04-05T01:15:00+01:00"),
+        (3, 29, 0, 0, "00:00", "01:30", "active", "2026-03-29T02:00:00+01:00"),
+        (10, 25, 1, 0, "01:30", "03:00", "inactive", "2026-10-25T01:30:00+01:00"),
+        (10, 25, 1, 1, "01:30", "03:00", "inactive", "2026-10-25T01:30:00+00:00"),
+        (10, 25, 1, 1, "00:30", "01:30", "active", "2026-10-25T01:30:00+00:00"),
+        (10, 25, 1, 0, "01:10", "02:30", "active", "2026-10-25T01:00:00+00:00"),
+    ],
+)
+def test_clock_changes(month, day, hour, fold, start, end, state, change):
+    now = datetime(2026, month, day, hour, 15, tzinfo=ZoneInfo("Europe/London"), fold=fold)
+    schedule = {d: [] for d in DAY_KEYS}
+    schedule["sunday"] = [{"start": start, "end": end}]
+    assert bool(slot_at(schedule, now)) == (state == "active")
+    assert next_change(schedule, now).isoformat() == change
 
 
 # ---------------------------------------------------------------------------
