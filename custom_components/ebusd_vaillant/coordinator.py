@@ -143,12 +143,14 @@ class EbusdCoordinator:
         # Topics that already got their poll priority. ebusd keeps it until it
         # restarts, and every ?1 makes ebusd read the message right away.
         self._primed_topics: dict[str, int] = {}
+        # Keep unfinished requests across cancellation, including optional sensors.
+        self._pending_priorities: dict[str, int] = {}
         self._writes = WriteGuard(hass)
         self._ebusd_uptime: float | None = None
         # Time program key -> editor, shared by its sensor/select/number/time entities
         self.time_program_editors: dict[str, TimeProgramEditor] = {}
         # Time programs whose messages were read since ebusd (re)started.
-        self._time_programs_read: set[str] = set()
+        self._time_programs_read: dict[str, bool] = {}
         self._unsub_refresh: Callable | None = None
 
     async def async_start(self) -> None:
@@ -404,16 +406,20 @@ class EbusdCoordinator:
             if isinstance(e, DiscoveredTimeProgram) and e.key not in self._time_programs_read
         ]
         if programs:
-            self._time_programs_read.update(e.key for e in programs)
+            self._time_programs_read.update((e.key, False) for e in programs)
             self._schedule_task(self._read_time_programs(programs), "ebusd read time programs")
+        self._schedule_priorities(self._collect_read_topics(entities))
+
+    def _schedule_priorities(self, requested: dict[str, int]) -> None:
         topics = {
             topic: priority
-            for topic, priority in sorted(self._collect_read_topics(entities).items())
+            for topic, priority in sorted(requested.items())
             if priority < self._primed_topics.get(topic, priority + 1)
         }
         if not topics:
             return
         self._primed_topics.update(topics)
+        self._pending_priorities.update(topics)
         self._schedule_task(self._prime_values(topics), "ebusd prime values")
 
     @staticmethod
@@ -426,8 +432,9 @@ class EbusdCoordinator:
     async def _read_time_programs(self, programs: list[DiscoveredTimeProgram]) -> None:
         """Read every message of *programs* once (plain read, no poll priority)."""
         for program in programs:
-            for topic in self._time_program_topics(program):
-                await self._publish_read(topic)
+            self._time_programs_read[program.key] = await self._read_batch(
+                self._time_program_topics(program)
+            )
 
     @callback
     def _refresh_time_programs(self, _now: Any = None) -> None:
@@ -440,12 +447,8 @@ class EbusdCoordinator:
 
     def prime_topic(self, topic: str, priority: int) -> None:
         """Give one read topic a poll priority, e.g. when a user enables a sensor."""
-        if not self._online:
-            return
-        if priority >= self._primed_topics.get(topic, priority + 1):
-            return
-        self._primed_topics[topic] = priority
-        self._schedule_task(self._prime_values({topic: priority}), "ebusd prime value")
+        if self._online:
+            self._schedule_priorities({topic: priority})
 
     async def _publish_read(self, topic: str, payload: str = "") -> bool:
         try:
@@ -460,8 +463,11 @@ class EbusdCoordinator:
         for topic, priority in topics.items():
             if self._primed_topics.get(topic) != priority:
                 continue
-            if not await self._publish_read(topic, f"?{priority}"):
-                if self._primed_topics.get(topic) == priority:
+            sent = await self._publish_read(topic, f"?{priority}")
+            if self._pending_priorities.get(topic) == priority:
+                if sent:
+                    del self._pending_priorities[topic]
+                else:
                     del self._primed_topics[topic]
 
     def _handle_uptime(self, payload: bytes | str) -> None:
@@ -479,10 +485,18 @@ class EbusdCoordinator:
         if not restarted:
             return
         _LOGGER.info("ebusd restarted, requesting values again")
-        self._candidate_sweeps.clear()
+        self._reset_daemon()
         if self._online:
             self._cancel_reads()
-            self._reprime()
+            self._resume_reads()
+
+    def _reset_daemon(self) -> None:
+        """Only a daemon restart invalidates successful reads and poll priorities."""
+        self._candidate_sweeps.clear()
+        self._primed_topics.clear()
+        self._time_programs_read.clear()
+        if not self._known_entity_sigs:
+            self._discovery_done = False
 
     @property
     def _online(self) -> bool:
@@ -494,7 +508,7 @@ class EbusdCoordinator:
         if daemon:
             self._running = connected
             if not connected:
-                self._candidate_sweeps.clear()
+                self._reset_daemon()
                 self._ebusd_uptime = None
         else:
             self._mqtt_connected = connected
@@ -504,21 +518,19 @@ class EbusdCoordinator:
             self._cancel_reads()
             return
         # Preserve uptime across broker outages to detect a simultaneous daemon restart.
-        self._reprime()
+        self._resume_reads()
 
-    def _reprime(self) -> None:
-        """Restore known reads and retry discovery if the previous sweep was interrupted."""
-        self._primed_topics.clear()
+    def _resume_reads(self) -> None:
+        """Retry unfinished work without refreshing completed reads on broker reconnect."""
         for device, complete in self._candidate_sweeps.items():
             if not complete:
                 self._schedule_candidates(device)
-        self._time_programs_read.clear()
-        entities = self._analyze()
-        if entities:
-            self._schedule_prime_values(entities)
-
-        if not entities or not self._discovery_done:
-            self._discovery_done = False
+        for topic in self._pending_priorities:
+            self._primed_topics.pop(topic, None)
+        self._schedule_priorities(self._pending_priorities)
+        self._time_programs_read = {k: v for k, v in self._time_programs_read.items() if v}
+        self._schedule_prime_values(self._analyze())
+        if not self._discovery_done:
             self._schedule_task(self._discovery_prime(), "ebusd discovery prime")
 
     def _analyze(self) -> list[DiscoveredEntity]:

@@ -203,7 +203,9 @@ async def recovery_entry(hass, mqtt_mock, request):
 
 
 @pytest.mark.parametrize("outage", ["broker", "daemon", "both"])
-async def test_reconnect_restores_priorities_once(hass, mqtt_mock, recovery_entry, outage):
+async def test_only_daemon_restart_restores_completed_reads(
+    hass, mqtt_mock, recovery_entry, outage
+):
     entry = recovery_entry
     await _discover_zone_and_pressure(hass)
     mqtt_mock.async_publish.reset_mock()
@@ -219,14 +221,17 @@ async def test_reconnect_restores_priorities_once(hass, mqtt_mock, recovery_entr
     async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
     async_fire_mqtt_message(hass, "ebusd/global/running", "true")
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert _primes(mqtt_mock).count("ebusd/ctlv2/WaterPressure/get") == 1
-    assert _primes(mqtt_mock).count("ebusd/ctlv2/Z1RoomTemp/get") == 1
+    expected = 0 if outage == "broker" else 1
+    assert _primes(mqtt_mock).count("ebusd/ctlv2/WaterPressure/get") == expected
+    assert _primes(mqtt_mock).count("ebusd/ctlv2/Z1RoomTemp/get") == expected
     assert all(payload.startswith("?") for _, payload in _publishes(mqtt_mock))
 
     # A value arriving after a broker reconnect must not start another candidate sweep.
     await _discover_zone_and_pressure(hass)
     reads = _publishes(mqtt_mock)
-    assert reads.count(("ebusd/ctlv2/YieldTotal/get", "")) == int(outage != "broker")
+    assert reads.count(("ebusd/ctlv2/YieldTotal/get", "")) == expected
+    if not expected:
+        assert not reads
     await hass.config_entries.async_unload(entry.entry_id)
     mqtt_mock.async_publish.reset_mock()
     async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
@@ -293,8 +298,7 @@ async def test_daemon_restart_during_broker_outage(hass, mqtt_mock, recovery_ent
     async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
     await hass.async_block_till_done(wait_background_tasks=True)
     if not uptime_first:
-        # Early requests may have gone to a broker with no daemon listening yet.
-        mqtt_mock.async_publish.reset_mock()
+        assert not _publishes(mqtt_mock)
         async_fire_mqtt_message(hass, "ebusd/global/uptime", "1")
     async_fire_mqtt_message(hass, "ebusd/global/uptime", "2")
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -322,3 +326,42 @@ async def test_reconnect_retries_only_incomplete_candidates(hass, mqtt_mock, rec
     reads = _publishes(mqtt_mock)
     assert reads.count(("ebusd/hmu/YieldTotal/get", "")) == 1
     assert ("ebusd/ctlv2/YieldTotal/get", "") not in reads
+
+
+@pytest.mark.parametrize("failure", ["publish", "interrupt"])
+async def test_resume_only_unfinished_priorities(hass, mqtt_mock, recovery_entry, failure):
+    coordinator = hass.data[DOMAIN][recovery_entry.entry_id]
+    await _discover_zone_and_pressure(hass)
+    topic = "ebusd/ctlv2/OptionalSensor"
+    if failure == "publish":
+        mqtt_mock.async_publish.side_effect = HomeAssistantError("disconnected")
+    coordinator.prime_topic(topic, 5)
+    if failure == "publish":
+        await hass.async_block_till_done(wait_background_tasks=True)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mqtt_mock.async_publish.side_effect = None
+    mqtt_mock.async_publish.reset_mock()
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _publishes(mqtt_mock) == [(topic + "/get", "?5")]
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_reconnect_only_retries_unfinished_schedule(hass, mqtt_mock, recovery_entry, failed):
+    topic = "ebusd/ctlv2/Z1Timer_Timeframes"
+    counts = {"slotcount" if not i else f"slotcount_{i}": {"value": 1} for i in range(7)}
+    if failed:
+        mqtt_mock.async_publish.side_effect = HomeAssistantError("disconnected")
+    async_fire_mqtt_message(hass, topic, json.dumps(counts))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert (topic + "/get", "") in _publishes(mqtt_mock)
+    mqtt_mock.async_publish.side_effect = None
+    mqtt_mock.async_publish.reset_mock()
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    if failed:
+        assert (topic + "/get", "") in _publishes(mqtt_mock)
+    else:
+        assert not _publishes(mqtt_mock)
