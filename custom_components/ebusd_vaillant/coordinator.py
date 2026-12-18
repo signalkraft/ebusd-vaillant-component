@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from asyncio import Task
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -138,7 +138,8 @@ class EbusdCoordinator:
         self._discovery_done = False
         self._stopping: bool = False
         self._primed_devices: set[str] = set()
-        self._candidates_read_devices: set[str] = set()
+        # False until the circuit's candidate sweep finishes successfully.
+        self._candidate_sweeps: dict[str, bool] = {}
         # Topics that already got their poll priority. ebusd keeps it until it
         # restarts, and every ?1 makes ebusd read the message right away.
         self._primed_topics: dict[str, int] = {}
@@ -202,6 +203,10 @@ class EbusdCoordinator:
         for topic in self._discovery_topics(device, max_zones):
             await self._publish_read(topic)
 
+    def _schedule_candidates(self, device: str) -> None:
+        self._candidate_sweeps[device] = False
+        self._schedule_task(self._read_candidates(device), f"ebusd read candidates {device}")
+
     async def _read_candidates(self, device: str) -> None:
         """Ask ebusd once for every message discovery can use on *device*.
 
@@ -212,8 +217,9 @@ class EbusdCoordinator:
         max_zones = self._entry.options.get(CONF_MAX_ZONES, DEFAULT_MAX_ZONES)
         topics = discovery_candidate_topics(max_zones)
         _LOGGER.debug("Reading %d discovery candidates for %s", len(topics), device)
-        for name in topics:
-            await self._publish_read(f"{self._prefix}/{device}/{name}")
+        self._candidate_sweeps[device] = await self._read_batch(
+            f"{self._prefix}/{device}/{name}" for name in topics
+        )
 
     async def _discovery_prime(self) -> None:
         """Read minimal discovery topics for common device names once.
@@ -230,11 +236,14 @@ class EbusdCoordinator:
             self._primed_devices.add(dev)
             topics.extend(self._discovery_topics(dev, max_zones))
         _LOGGER.info("Priming discovery: sending %d get requests", len(topics))
+        self._discovery_done = await self._read_batch(topics)
+
+    async def _read_batch(self, topics: Iterable[str]) -> bool:
         complete = True
         for topic in topics:
             if not await self._publish_read(topic):
                 complete = False
-        self._discovery_done = complete
+        return complete
 
     async def async_write_setpoint(
         self, topic_cfg: TopicConfig, payload: str, skip_unchanged: bool = True
@@ -470,6 +479,7 @@ class EbusdCoordinator:
         if not restarted:
             return
         _LOGGER.info("ebusd restarted, requesting values again")
+        self._candidate_sweeps.clear()
         if self._online:
             self._cancel_reads()
             self._reprime()
@@ -483,6 +493,9 @@ class EbusdCoordinator:
         was_online = self._online
         if daemon:
             self._running = connected
+            if not connected:
+                self._candidate_sweeps.clear()
+                self._ebusd_uptime = None
         else:
             self._mqtt_connected = connected
         if was_online == self._online:
@@ -490,13 +503,15 @@ class EbusdCoordinator:
         if not self._online:
             self._cancel_reads()
             return
-        self._ebusd_uptime = None
+        # Preserve uptime across broker outages to detect a simultaneous daemon restart.
         self._reprime()
 
     def _reprime(self) -> None:
         """Restore known reads and retry discovery if the previous sweep was interrupted."""
         self._primed_topics.clear()
-        self._candidates_read_devices.clear()
+        for device, complete in self._candidate_sweeps.items():
+            if not complete:
+                self._schedule_candidates(device)
         self._time_programs_read.clear()
         entities = self._analyze()
         if entities:
@@ -547,13 +562,12 @@ class EbusdCoordinator:
         # A device ebusd knows about: read every discovery candidate once, so
         # entities whose messages nothing else requests are found after ebusd restarts.
         if (
-            device not in self._candidates_read_devices
+            device not in self._candidate_sweeps
             and device.lower() not in META_DEVICE_NAMES
             and not device.lower().startswith("scan.")
             and self._online
         ):
-            self._candidates_read_devices.add(device)
-            self._schedule_task(self._read_candidates(device), f"ebusd read candidates {device}")
+            self._schedule_candidates(device)
 
         try:
             payload = json.loads(msg.payload)

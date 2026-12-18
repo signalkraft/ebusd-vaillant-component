@@ -222,6 +222,11 @@ async def test_reconnect_restores_priorities_once(hass, mqtt_mock, recovery_entr
     assert _primes(mqtt_mock).count("ebusd/ctlv2/WaterPressure/get") == 1
     assert _primes(mqtt_mock).count("ebusd/ctlv2/Z1RoomTemp/get") == 1
     assert all(payload.startswith("?") for _, payload in _publishes(mqtt_mock))
+
+    # A value arriving after a broker reconnect must not start another candidate sweep.
+    await _discover_zone_and_pressure(hass)
+    reads = _publishes(mqtt_mock)
+    assert reads.count(("ebusd/ctlv2/YieldTotal/get", "")) == int(outage != "broker")
     await hass.config_entries.async_unload(entry.entry_id)
     mqtt_mock.async_publish.reset_mock()
     async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
@@ -271,3 +276,49 @@ async def test_failed_priority_can_be_requested_again(hass, mqtt_mock, recovery_
     coordinator.prime_topic(topic, 1)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _primes(mqtt_mock) == [topic + "/get"]
+
+
+@pytest.mark.parametrize("uptime_first", [True, False])
+async def test_daemon_restart_during_broker_outage(hass, mqtt_mock, recovery_entry, uptime_first):
+    """The broker can lose the daemon's offline announcement."""
+    await _discover_zone_and_pressure(hass)
+    async_fire_mqtt_message(hass, "ebusd/global/uptime", "3600")
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mqtt_mock.async_publish.reset_mock()
+    if uptime_first:
+        async_fire_mqtt_message(hass, "ebusd/global/uptime", "1")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert not _publishes(mqtt_mock)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    if not uptime_first:
+        # Early requests may have gone to a broker with no daemon listening yet.
+        mqtt_mock.async_publish.reset_mock()
+        async_fire_mqtt_message(hass, "ebusd/global/uptime", "1")
+    async_fire_mqtt_message(hass, "ebusd/global/uptime", "2")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _primes(mqtt_mock).count("ebusd/ctlv2/WaterPressure/get") == 1
+    await _discover_zone_and_pressure(hass)
+    assert _publishes(mqtt_mock).count(("ebusd/ctlv2/YieldTotal/get", "")) == 1
+
+
+async def test_reconnect_retries_only_incomplete_candidates(hass, mqtt_mock, recovery_entry):
+    await _discover_zone_and_pressure(hass)
+
+    async def fail_one(topic, *args, **kwargs):
+        if topic == "ebusd/hmu/YieldTotal/get":
+            raise HomeAssistantError("disconnected")
+
+    mqtt_mock.async_publish.side_effect = fail_one
+    async_fire_mqtt_message(hass, "ebusd/hmu/Foo", "1")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mqtt_mock.async_publish.side_effect = None
+    mqtt_mock.async_publish.reset_mock()
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, False)
+    async_dispatcher_send(hass, MQTT_CONNECTION_STATE, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _discover_zone_and_pressure(hass)
+    reads = _publishes(mqtt_mock)
+    assert reads.count(("ebusd/hmu/YieldTotal/get", "")) == 1
+    assert ("ebusd/ctlv2/YieldTotal/get", "") not in reads
