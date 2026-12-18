@@ -244,3 +244,24 @@ async def test_holiday_date_written_as_local_date(hass, setup_entry, mqtt_client
     )
     published = {c.args[0]: c.args[1] for c in mqtt_client_mock.publish.call_args_list}
     assert published[f"{PREFIX}/{DEVICE}/Z1HolidayStartPeriod/set"] == "20.12.2026"
+
+
+@pytest.mark.parametrize("manual_first", [False, True])
+async def test_manual_target_discovery_order(hass, setup_entry, manual_first):
+    """The effective target can initially serve as the manual target too."""
+    await _fire(hass, {"Z1RoomTemp": _v(20), "Z1OpMode": _v("auto"), "Z1Status": _v("auto")})
+    targets = [("Z1TempDesired", 19), ("Z1ManualTemp", 21)]
+    for name, value in reversed(targets) if manual_first else targets:
+        async_fire_mqtt_message(hass, f"{PREFIX}/{DEVICE}/{name}", json.dumps(_v(value)))
+        await hass.async_block_till_done()
+
+    def target():
+        return _state(hass, "climate").attributes["temperature"]
+
+    assert target() == 19
+    await _fire(hass, {"Z1TempDesired": _v(18)})
+    assert target() == 18
+    await _fire(hass, {"Z1TempDesired": _v(0)})
+    assert target() == 21
+    await _fire(hass, {"Z1ManualTemp": _v(22)})
+    assert target() == 22

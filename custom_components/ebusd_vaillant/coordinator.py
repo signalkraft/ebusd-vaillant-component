@@ -75,9 +75,9 @@ def _entity_sig(e: DiscoveredEntity) -> tuple:
     if isinstance(e, DiscoveredClimate):
         return (
             e.name,
-            e.target_temperature is not None,
-            e.target_temperature_high is not None,
-            e.target_temperature_low is not None,
+            e.target_temperature.read_topic if e.target_temperature else None,
+            e.target_temperature_high.read_topic if e.target_temperature_high else None,
+            e.target_temperature_low.read_topic if e.target_temperature_low else None,
             e.holiday_start_time is not None,
             e.holiday_end_time is not None,
             e.run_data_status is not None,
